@@ -153,6 +153,75 @@
         return a < b ? -1 : (a > b ? 1 : 0);
     }
 
+    /** View opened from a time axis label of `view` (year → month → week → day), null for day. */
+    const DRILL_DOWN = {year: "month", month: "week", week: "day"};
+
+    /** {view, id} of the drill-down period containing epoch milliseconds `ms`, null for day. */
+    function drillDown(view, ms, zone, weekStart) {
+        let target = DRILL_DOWN[view];
+        return target ? {view: target, id: periodIdAt(target, ms, zone, weekStart)} : null;
+    }
+
+    /**
+     * Period of `toView` opened by its tab while calendar period `fromId` of `fromView` is shown.
+     * Coarser view: the period containing the start of `fromId` (a week belongs to the month/year
+     * of its first day). Finer view: the remembered selection if it lies in `fromId`, else the
+     * running period if `fromId` is running, else the first period starting in `fromId` (not before
+     * `firstId`, the first archive period). undefined if the tab has no context (same view, no
+     * calendar period shown).
+     * opts = {zone, weekStart, nowMs, remembered, firstId}
+     */
+    function tabTargetId(fromView, fromId, toView, opts) {
+        if (!isPeriodView(fromView) || !isPeriodView(toView) || fromView === toView) {
+            return undefined;
+        }
+        let start = periodStart(fromView, fromId, opts.zone);
+        if (start === null) {
+            return undefined;
+        }
+        let startMs = start.toMillis();
+        if (PERIOD_VIEWS.indexOf(toView) > PERIOD_VIEWS.indexOf(fromView)) {
+            return periodIdAt(toView, startMs, opts.zone, opts.weekStart);
+        }
+        let endMs = periodEnd(fromView, fromId, opts.zone).toMillis();
+        let inside = function (id) {
+            let s = periodStart(toView, id, opts.zone);
+            return s !== null && s.toMillis() >= startMs && s.toMillis() < endMs;
+        };
+        if (opts.remembered && inside(opts.remembered)) {
+            return opts.remembered;
+        }
+        if (opts.nowMs >= startMs && opts.nowMs < endMs) {
+            return periodIdAt(toView, opts.nowMs, opts.zone, opts.weekStart);
+        }
+        let id = periodIdAt(toView, startMs, opts.zone, opts.weekStart);
+        if (!inside(id)) {
+            id = shiftId(toView, id, 1, opts.zone);
+        }
+        if (opts.firstId && compareIds(id, opts.firstId) < 0 && inside(opts.firstId)) {
+            id = opts.firstId;
+        }
+        return id;
+    }
+
+    /** Distinct drill-down period ids of all local days touching [startMs, endMs]. */
+    function drillDownIds(view, startMs, endMs, zone, weekStart) {
+        let target = DRILL_DOWN[view];
+        if (!target) {
+            return [];
+        }
+        let ids = [];
+        let day = DateTime.fromMillis(startMs, {zone: zone}).startOf("day");
+        while (day.toMillis() <= endMs) {
+            let id = periodIdAt(target, Math.max(day.toMillis(), startMs), zone, weekStart);
+            if (ids.indexOf(id) < 0) {
+                ids.push(id);
+            }
+            day = day.plus({days: 1});
+        }
+        return ids;
+    }
+
     /**
      * Next selectable period in direction `step` (+1/-1) starting at `id`, skipping periods for which
      * `isSelectable(id)` is false, never beyond `currentId` (running period) or before `firstId`.
@@ -337,6 +406,9 @@
         periodIdAt: periodIdAt,
         shiftId: shiftId,
         compareIds: compareIds,
+        drillDown: drillDown,
+        drillDownIds: drillDownIds,
+        tabTargetId: tabTargetId,
         neighbourId: neighbourId,
         parseHash: parseHash,
         formatHash: formatHash,

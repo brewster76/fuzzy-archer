@@ -89,14 +89,31 @@ const PeriodViews = (function () {
         }
     }
 
-    /** Activates a tab with its remembered selection. */
+    /**
+     * Activates a tab. From a calendar period the tab opens the related period of its view (the one
+     * containing it, or one inside it); otherwise its remembered selection.
+     */
     function activateTab(view) {
         if (view === "live" || !core.isPeriodView(view)) {
             navigate("live", null);
             return;
         }
         let remembered = state.selection[view];
-        navigate(view, remembered && !remembered.rolling ? remembered.id : null);
+        let rememberedId = remembered && !remembered.rolling ? remembered.id : null;
+        if (core.isPeriodView(state.view) && !state.rolling && !state.invalid && state.id !== null) {
+            let target = core.tabTargetId(state.view, state.id, view, {
+                zone: ctx.zone,
+                weekStart: ctx.weekStart,
+                nowMs: ctx.nowMs(),
+                remembered: rememberedId,
+                firstId: firstIdOf(view),
+            });
+            if (target) {
+                navigate(view, target);
+                return;
+            }
+        }
+        navigate(view, rememberedId);
     }
 
     function route(force) {

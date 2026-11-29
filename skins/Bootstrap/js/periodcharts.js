@@ -7,6 +7,8 @@ const PeriodCharts = (function () {
     "use strict";
     const views = PeriodViews;
     const chartCore = PeriodChartCore;
+    const periodCore = PeriodCore;
+    const LINK_HOVER_COLOR = "#0d6efd";
     const instances = {};   // chartId -> {chart, data}
     let lastEvent = null;
     let warnedConversions = {};
@@ -119,10 +121,78 @@ const PeriodCharts = (function () {
             return null;
         }
         let chart = echarts.init(element, null, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
-        entry = {chart: chart, data: null, view: null, visible: false, hover: null};
+        entry = {chart: chart, data: null, view: null, visible: false, hover: null, labelValues: [], linkHover: null};
         instances[chartId] = entry;
         bindMarkerHover(entry);
+        bindAxisLinks(entry);
         return entry;
+    }
+
+    function store() {
+        return typeof PeriodData !== "undefined" && typeof PeriodData.store === "function" ? PeriodData.store() : null;
+    }
+
+    /** Drill-down target {view, id} of time axis label `tickIndex`, null if it has no data. */
+    function axisLink(entry, tickIndex) {
+        let ms = entry.labelValues[tickIndex];
+        let s = store();
+        if (!Number.isFinite(ms) || s === null) {
+            return null;
+        }
+        let target = periodCore.drillDown(entry.view, ms, zone(), views.ctx.weekStart);
+        return target && s.isSelectable(target.view, target.id) ? target : null;
+    }
+
+    function endLinkHover(entry) {
+        if (entry.linkHover !== null) {
+            entry.linkHover.el.setStyle("fill", entry.linkHover.fill);
+            entry.linkHover = null;
+        }
+    }
+
+    /** Time axis labels open the period below (year → month → week → day) when it has data. */
+    function bindAxisLinks(entry) {
+        let chart = entry.chart;
+        chart.on("mouseover", {componentType: "xAxis"}, function (params) {
+            let el = params.event && params.event.target;
+            if (params.targetType !== "axisLabel" || !el || typeof el.setStyle !== "function") {
+                return;
+            }
+            endLinkHover(entry);
+            let target = axisLink(entry, params.tickIndex);
+            // zrender shows a pointer on every event-enabled element
+            el.cursor = target ? "pointer" : "default";
+            chart.getZr().setCursorStyle(el.cursor);
+            if (target) {
+                entry.linkHover = {el: el, fill: el.style.fill};
+                el.setStyle("fill", LINK_HOVER_COLOR);
+            }
+        });
+        chart.on("mouseout", {componentType: "xAxis"}, function () {
+            endLinkHover(entry);
+        });
+        chart.on("click", {componentType: "xAxis"}, function (params) {
+            let target = params.targetType === "axisLabel" ? axisLink(entry, params.tickIndex) : null;
+            if (target) {
+                endLinkHover(entry);
+                views.navigate(target.view, target.id);
+            }
+        });
+    }
+
+    /** Loads the manifest segments of all drill-down targets on the axis, so their labels become links. */
+    function preloadLinkTargets(view, data) {
+        let s = store();
+        let axisSpan = data && (data.axis || data.period_span);
+        if (s === null || !axisSpan || typeof s.ensureSegments !== "function" || s.manifest === null) {
+            return;
+        }
+        let target = periodCore.drillDown(view, axisSpan.start * 1000, zone(), views.ctx.weekStart);
+        if (target === null) {
+            return;
+        }
+        let ids = periodCore.drillDownIds(view, axisSpan.start * 1000, axisSpan.end * 1000, zone(), views.ctx.weekStart);
+        s.ensureSegments(target.view, s.segmentKeysFor(target.view, ids));
     }
 
     /** Min/max mark point labels: show their details instead of the axis values while hovered. */
@@ -218,6 +288,18 @@ const PeriodCharts = (function () {
                         console.log("period charts: series " + s.id + " of chart " + chartId + " not in period file");
                     }
                 }
+                entry.labelValues = [];
+                entry.linkHover = null;
+                if (periodCore.drillDown(view, 0, zone(), views.ctx.weekStart) !== null) {
+                    // label index -> tick value, for the axis label click events (tickIndex)
+                    let labelFormatter = built.option.xAxis.axisLabel.formatter;
+                    let labelValues = entry.labelValues;
+                    built.option.xAxis.axisLabel.formatter = function (value, index) {
+                        labelValues[index] = value;
+                        return labelFormatter(value, index);
+                    };
+                    built.option.xAxis.triggerEvent = true;
+                }
                 entry.chart.setOption(built.option, {notMerge: true});
                 entry.hover = built.hover;
                 entry.data = event.data;
@@ -236,6 +318,9 @@ const PeriodCharts = (function () {
         }
         if (chartsElement !== null) {
             chartsElement.classList.toggle("d-none", !hasVisibleChart);
+        }
+        if (hasVisibleChart) {
+            preloadLinkTargets(view, event.data);
         }
     }
 

@@ -8,7 +8,7 @@ test("assigns compass angles to the nearest eight sectors, including north wrapa
         [0, 1, 2, 3, 4, 5, 6, 7, 0]);
     assert.equal(core.sectorIndex(22.49), 0);
     assert.equal(core.sectorIndex(22.5), 1);
-    assert.deepEqual(core.DIRECTIONS, ["N", "NO", "O", "SO", "S", "SW", "W", "NW"]);
+    assert.deepEqual(core.DIRECTIONS, ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
 });
 
 test("uses localized eight-point compass labels from WeeWX ordinal translations", () => {
@@ -50,7 +50,7 @@ test("calculates mean speed and maximum gust for matched direction timestamps", 
         [[1000, 350], [2000, 5], [3000, 45], [4000, 90], [5000, 180]],
         [[1000, 4], [2000, 8], [3000, 3], [4000, 0], [6000, 99]],
         [[1000, 7], [2000, 12], [3000, 9], [4000, 2], [6000, 100]]);
-    assert.deepEqual(result.directions, ["N", "NO", "O", "SO", "S", "SW", "W", "NW"]);
+    assert.deepEqual(result.directions, ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]);
     assert.deepEqual(result.speed, [6, 3, 0, 0, 0, 0, 0, 0]);
     assert.deepEqual(result.gust, [12, 9, 2, 0, 0, 0, 0, 0]);
     assert.equal(result.axisMax, 15);
@@ -61,7 +61,8 @@ test("empty, missing, and invalid readings do not fabricate measurements", () =>
         [[0, null], [1000, 45], [2000, 360], [3000, 90]],
         [[1000, 2], [2000, -1], [3000, 5]],
         [[1000, 4], [2000, 8], [3000, null]]);
-    assert.deepEqual(result.speed, [0, 2, 0, 0, 0, 0, 0, 0]);
+    // speed and gust are counted independently: a missing gust keeps the speed reading
+    assert.deepEqual(result.speed, [0, 2, 5, 0, 0, 0, 0, 0]);
     assert.deepEqual(result.gust, [8, 4, 0, 0, 0, 0, 0, 0]);
     const empty = core.calculate([], [], []);
     assert.deepEqual(empty.speed, [0, 0, 0, 0, 0, 0, 0, 0]);

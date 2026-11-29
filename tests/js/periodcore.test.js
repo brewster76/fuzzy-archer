@@ -179,3 +179,48 @@ test("resolveRoute preserves explicit period ids when history generation is disa
     assert.deepEqual(r("year", null), {view: "year", id: null, rolling: true, replace: false});
     assert.deepEqual(r("year", "2025"), {view: "year", id: "2025", rolling: false, replace: false});
 });
+
+test("drillDown maps axis instants to the period one level below", () => {
+    assert.deepEqual(core.drillDown("year", ms("2026-11-15T00:00"), BERLIN, 0), {view: "month", id: "202611"});
+    // week_start 0 = Monday (WeeWX): Sunday 29.11. belongs to the week of Monday 23.11.
+    assert.deepEqual(core.drillDown("month", ms("2026-11-29T00:00"), BERLIN, 0), {view: "week", id: "20261123"});
+    assert.deepEqual(core.drillDown("month", ms("2026-11-29T00:00"), BERLIN, 6), {view: "week", id: "20261129"});
+    assert.deepEqual(core.drillDown("week", ms("2026-11-25T12:00"), BERLIN, 6), {view: "day", id: "20261125"});
+    assert.deepEqual(core.drillDown("week", ms("2026-11-26T00:00"), BERLIN, 6), {view: "day", id: "20261126"});
+    assert.equal(core.drillDown("day", ms("2026-11-26T12:00"), BERLIN, 6), null);
+});
+
+test("drillDownIds lists every target period touched by the axis", () => {
+    assert.deepEqual(core.drillDownIds("week", ms("2026-11-22T10:07"), ms("2026-11-24T10:07"), BERLIN, 6),
+        ["20261122", "20261123", "20261124"]);
+    assert.deepEqual(core.drillDownIds("month", ms("2026-11-01T00:00"), ms("2026-11-15T00:00"), BERLIN, 0),
+        ["20261026", "20261102", "20261109"]);
+    // the axis end at midnight touches the following day (its label belongs there)
+    assert.deepEqual(core.drillDownIds("year", ms("2026-01-01T00:00"), ms("2027-01-01T00:00"), BERLIN, 0),
+        ["202601", "202602", "202603", "202604", "202605", "202606", "202607", "202608", "202609", "202610",
+            "202611", "202612", "202701"]);
+    assert.deepEqual(core.drillDownIds("day", 0, 86400000, BERLIN, 0), []);
+});
+
+test("tabTargetId opens the related period of another view", () => {
+    const opts = {zone: BERLIN, weekStart: 0, nowMs: ms("2026-11-29T17:00"), remembered: null, firstId: null};
+    // coarser: the period containing the start
+    assert.equal(core.tabTargetId("day", "20261125", "week", opts), "20261123");
+    assert.equal(core.tabTargetId("day", "20261125", "month", opts), "202611");
+    assert.equal(core.tabTargetId("day", "20261125", "year", opts), "2026");
+    assert.equal(core.tabTargetId("week", "20261228", "month", opts), "202612");
+    assert.equal(core.tabTargetId("week", "20261228", "year", opts), "2026");
+    assert.equal(core.tabTargetId("month", "202611", "year", opts), "2026");
+    // finer: remembered selection inside, running period, first period starting inside
+    assert.equal(core.tabTargetId("week", "20261116", "day", Object.assign({}, opts, {remembered: "20261118"})), "20261118");
+    assert.equal(core.tabTargetId("week", "20261116", "day", Object.assign({}, opts, {remembered: "20261125"})), "20261116");
+    assert.equal(core.tabTargetId("month", "202611", "day", opts), "20261129");
+    assert.equal(core.tabTargetId("month", "202610", "week", opts), "20261005");   // 1.10. is a Thursday
+    assert.equal(core.tabTargetId("year", "2025", "month", opts), "202501");
+    assert.equal(core.tabTargetId("year", "2025", "month", Object.assign({}, opts, {firstId: "202503"})), "202503");
+    assert.equal(core.tabTargetId("year", "2025", "day", Object.assign({}, opts, {firstId: "20240301"})), "20250101");
+    // no context
+    assert.equal(core.tabTargetId("day", "20261125", "day", opts), undefined);
+    assert.equal(core.tabTargetId("live", null, "day", opts), undefined);
+    assert.equal(core.tabTargetId("week", null, "day", opts), undefined);
+});

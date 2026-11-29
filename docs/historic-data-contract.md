@@ -581,6 +581,18 @@ for the hovered time `t`, every series' bucket with `start < t ≤ end`, its int
 "provisional" for provisional values. Day/night backgrounds are drawn from `sun_events` (day/week
 only). Values are converted with `units.js`; a missing conversion function keeps the database
 unit and logs a console note. Legend selections are kept when the same view is refreshed.
+Time axis labels drill down one level: year labels open the calendar month (`#month/<YYYYMM>`),
+month labels the week containing that station-local day (per `week_start`), week labels the day
+(`#day/<YYYYMMDD>`); day labels are plain text. A label is a link (hand cursor, highlighted on
+hover) only if the target is selectable per the manifest like in the period picker (`ok`/`gaps` or
+the running period); manifest segments of all targets on the axis are preloaded after rendering.
+Navigation changes the hash, so the browser's back button returns to the previous chart.
+The view tabs (`js/periods.js`, `PeriodCore.tabTargetId`) are context-aware while a calendar period
+is shown: a coarser tab opens the period containing its start (day 25.11. → its week, month 202611,
+year 2026; a week belongs to the month/year of its first day), a finer tab opens the remembered
+selection if it lies inside the shown period, else the running sub-period if the shown period is
+running, else the first sub-period starting inside it (not before the first archive period). From
+Live, a rolling window or an invalid route the tab opens its remembered selection as before.
 
 Period picker (`js/periodpicker.js`): day = month grid of days, week = month grid whose rows are the
 weeks starting on `week_start` (a week is listed in the month of its first day), month = 12 months
