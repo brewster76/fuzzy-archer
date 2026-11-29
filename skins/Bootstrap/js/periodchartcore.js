@@ -148,10 +148,26 @@
     function prepareSeries(chartConfig, data, view, env) {
         let prepared = [];
         let seriesConfigs = chartConfig && chartConfig.series ? chartConfig.series : {};
+        let visible = function (id) {
+            let options = seriesConfigs[id];
+            let viewConfig = options && options.views ? options.views[view] : undefined;
+            return viewConfig !== undefined && viewConfig.show !== false;
+        };
+        // series referenced by a visible series (dataReferences) are needed even if hidden
+        let referenced = {};
+        for (let seriesId of Object.keys(seriesConfigs)) {
+            if (visible(seriesId)) {
+                for (let ref of asList(seriesConfigs[seriesId].dataReferences)) {
+                    if (ref !== seriesId) {
+                        referenced[ref] = true;
+                    }
+                }
+            }
+        }
         for (let seriesId of Object.keys(seriesConfigs)) {
             let options = seriesConfigs[seriesId];
             let viewConfig = options.views ? options.views[view] : undefined;
-            if (!viewConfig || viewConfig.show === false) {
+            if (!viewConfig || (viewConfig.show === false && !referenced[seriesId])) {
                 continue;
             }
             let fileSeries = data.series ? data.series[viewConfig.key] : undefined;
@@ -168,6 +184,7 @@
                 }
             }
             let plotType = options.plotType || "line";
+            let ownReferences = asList(options.dataReferences).filter(function (ref) { return ref !== seriesId; });
             let baseLabel = env.decode(options.label || seriesId);
             let label = baseLabel;
             let aggregateType = viewConfig.aggregate_type;
@@ -179,6 +196,10 @@
                 label: label,
                 baseLabel: baseLabel,
                 plotType: plotType,
+                // like Live: a scatter series without own references that another series references is
+                // only a data source; hidden series are only loaded for their referencing series
+                referenceOnly: viewConfig.show === false
+                    || (plotType === "scatter" && ownReferences.length === 0 && referenced[seriesId] === true),
                 color: options.lineColor,
                 decimals: numberOption(options.decimals, group === "group_direction" ? 0 : 1),
                 yAxisIndex: numberOption(options.yAxisIndex, 0),
@@ -192,7 +213,24 @@
                 missing: fileSeries === undefined,
             });
         }
+        // Live naming of scatter series: "<reference> / <series>"
+        for (let series of prepared) {
+            if (series.plotType !== "scatter") {
+                continue;
+            }
+            let refs = references(series, prepared);
+            if (refs.length > 0) {
+                series.label = refs.map(function (ref) { return ref.baseLabel; }).join(" / ") + " / " + series.label;
+            }
+        }
         return prepared;
+    }
+
+    /** Prepared series named by the dataReferences of `series`. */
+    function references(series, all) {
+        return asList(series.options.dataReferences).map(function (id) {
+            return id === series.id ? undefined : all.find(function (s) { return s.id === id; });
+        }).filter(Boolean);
     }
 
     function lineData(points) {
@@ -209,25 +247,38 @@
         return result;
     }
 
+    /** Value of `reference` in the bucket ending at `t` (null if none). */
+    function referenceValue(reference, t) {
+        let index = findPoint(reference.points, t);
+        return index < 0 ? null : reference.points[index].value;
+    }
+
+    /**
+     * Scatter points [end, value, reference values...] (Live layout, e.g. for symbolSize functions);
+     * the value is null where a referenced value is 0 / missing.
+     */
     function scatterData(series, all) {
-        let references = asList(series.options.dataReferences).map(function (id) {
-            return all.find(function (s) { return s.id === id; });
-        }).filter(Boolean);
+        let refs = references(series, all);
         return series.points.map(function (p) {
             let value = p.value;
-            for (let reference of references) {
-                let index = findPoint(reference.points, p.end);
-                let referenced = index < 0 ? null : reference.points[index].value;
+            let point = [p.end, value];
+            for (let reference of refs) {
+                let referenced = referenceValue(reference, p.end);
                 if (referenced === null || referenced === 0) {
                     value = null;
                 }
+                point.push(referenced);
             }
-            return [p.end, value];
+            point[1] = value;
+            return point;
         });
     }
 
     function hasData(prepared) {
         return prepared.some(function (series) {
+            if (series.referenceOnly) {
+                return false;
+            }
             if (series.plotType === "scatter") {
                 return scatterData(series, prepared).some(function (point) {
                     return Number.isFinite(point[1]);
@@ -298,7 +349,7 @@
         let comparable = series.aggregateType !== "sum" && series.aggregateType !== "vecdir" && series.group !== "group_direction";
         let points = [];
         let wanted = [["max", boolOption(series.options.showMaxMarkPoint, false), "top"],
-                      ["min", boolOption(series.options.showMinMarkPoint, false), "bottom"]];
+            ["min", boolOption(series.options.showMinMarkPoint, false), "bottom"]];
         for (let [name, show, position] of wanted) {
             let stat = series.stats[name];
             if (!show || !comparable || !stat || stat.ms === null) {
@@ -476,11 +527,11 @@
                     continue;
                 }
                 if (boolOption(series.options.showMinMarkPoint, false) && series.stats.min
-                        && Number.isFinite(series.stats.min.value)) {
+                    && Number.isFinite(series.stats.min.value)) {
                     markerValues.push(series.stats.min.value);
                 }
                 if (boolOption(series.options.showMaxMarkPoint, false) && series.stats.max
-                        && Number.isFinite(series.stats.max.value)) {
+                    && Number.isFinite(series.stats.max.value)) {
                     markerValues.push(series.stats.max.value);
                 }
             }
@@ -524,7 +575,7 @@
                     color: {
                         type: "linear", x: 0, y: 0, x2: 1, y2: 0, global: false,
                         colorStops: [{offset: 0, color: BASE_COLOR + colorModifier(from[1])},
-                                     {offset: 1, color: BASE_COLOR + colorModifier(to[1])}],
+                            {offset: 1, color: BASE_COLOR + colorModifier(to[1])}],
                     },
                 },
             }, {xAxis: to[0] * 1000}]);
@@ -562,7 +613,13 @@
         };
     }
 
-    function tooltipFormatter(prepared, env, hover) {
+    function formatValue(series, value, env) {
+        let formatted = env.format(value, series.decimals);
+        return formatted + env.unitString(formatted, series.unitLabel);
+    }
+
+    function tooltipFormatter(prepared, env, hover, all) {
+        all = all || prepared;
         return function (params) {
             if (hover && hover.tip) {
                 return hover.tip;
@@ -581,8 +638,11 @@
             for (let series of prepared) {
                 let index = findPoint(series.points, t);
                 let point = index < 0 ? null : series.points[index];
+                let refs = series.plotType === "scatter" ? references(series, all) : [];
+                let refValues = point === null ? [] : refs.map(function (ref) { return referenceValue(ref, point.end); });
+                let hiddenByReference = refValues.some(function (value) { return value === null || value === 0; });
                 let showNone = boolOption(series.options.showTooltipValueNone, series.plotType === "bar");
-                if ((point === null || point.value === null) && !showNone) {
+                if ((point === null || point.value === null || hiddenByReference) && !showNone) {
                     continue;
                 }
                 if (point !== null) {
@@ -593,9 +653,10 @@
                     }
                 }
                 let shown = "-";
-                if (point !== null && point.value !== null) {
-                    let formatted = env.format(point.value, series.decimals);
-                    shown = formatted + env.unitString(formatted, series.unitLabel);
+                if (point !== null && point.value !== null && !hiddenByReference) {
+                    // scatter with dataReferences: "<reference values> / <value>" like the Live label
+                    shown = refValues.map(function (value, i) { return formatValue(refs[i], value, env) + " / "; }).join("")
+                        + formatValue(series, point.value, env);
                     if (point.provisional) {
                         shown += " (" + env.text("provisional") + ")";
                     }
@@ -615,7 +676,8 @@
         let env = ctx.env;
         let data = ctx.data;
         let chartOptions = ctx.chartConfig || {};
-        let prepared = prepareSeries(chartOptions, data, ctx.view, env);
+        let all = prepareSeries(chartOptions, data, ctx.view, env);
+        let prepared = all.filter(function (s) { return !s.referenceOnly; });
         let hover = markerHover(prepared, env);
         let axisSpan = data.axis || data.period_span;
         let axis = {startMs: axisSpan.start * 1000, endMs: axisSpan.end * 1000};
@@ -624,7 +686,7 @@
         let suffixes = {};
         let legend = [];
         for (let s of prepared) {
-            series.push(echartsSeries(s, prepared, env, z--, axis));
+            series.push(echartsSeries(s, all, env, z--, axis));
             suffixes[s.label] = statSuffix(s, env);
             let item = {name: s.label};
             let symbol = s.options.symbol;
@@ -662,7 +724,7 @@
                 axisPointer: {type: "line", snap: true},
                 show: true,
                 confine: true,
-                formatter: tooltipFormatter(prepared, env, hover),
+                formatter: tooltipFormatter(prepared, env, hover, all),
             },
             xAxis: {
                 type: "time",
@@ -684,7 +746,7 @@
         if (ctx.legendSelected) {
             option.legend.selected = ctx.legendSelected;
         }
-        return {option: option, series: prepared, hover: hover};
+        return {option: option, series: all, hover: hover};
     }
 
     return {

@@ -52,13 +52,13 @@ function view(key, observation, aggregate, resolution, group, target) {
 
 const chartConfig = {
     temp: {series: {outTemp: {label: "Temperature", lineColor: "#b44242", decimals: "1",
-        showMaxMarkPoint: "true", showMinMarkPoint: "true", showAvgMarkLine: "true",
-        views: {day: view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C")}}}},
+                showMaxMarkPoint: "true", showMinMarkPoint: "true", showAvgMarkLine: "true",
+                views: {day: view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C")}}}},
     rain: {series: {rain: {label: "Rain", plotType: "bar", decimals: "1", lineColor: "#428bca",
-        showMaxMarkPoint: "true",
-        views: {day: view("wx/rain/sum/PT1H", "wx/rain", "sum", "PT1H", "group_rain", "mm")}}}},
+                showMaxMarkPoint: "true",
+                views: {day: view("wx/rain/sum/PT1H", "wx/rain", "sum", "PT1H", "group_rain", "mm")}}}},
     dir: {series: {windDir: {label: "Direction", plotType: "scatter", decimals: "0",
-        views: {day: view("wx/wind/vecdir/PT1H", "wx/wind", "vecdir", "PT1H", "group_direction", "degree_compass")}}}},
+                views: {day: view("wx/wind/vecdir/PT1H", "wx/wind", "vecdir", "PT1H", "group_direction", "degree_compass")}}}},
     missing: {series: {foo: {label: "Foo", views: {day: view("wx/foo/none/native", "wx/foo", null, "native", "", "")}}}},
 };
 
@@ -90,16 +90,16 @@ test("prepareSeries converts units, keeps provisional flags and flags missing se
 
 test("prepareSeries excludes a series hidden for the selected view", () => {
     const config = {series: {foo: {label: "Foo", views: {
-        year: Object.assign(view("wx/foo/avg/P1D", "wx/foo", "avg", "P1D", "group_temperature", "degree_C"),
-            {show: false}),
-    }}}};
+                    year: Object.assign(view("wx/foo/avg/P1D", "wx/foo", "avg", "P1D", "group_temperature", "degree_C"),
+                        {show: false}),
+                }}}};
     assert.deepStrictEqual(cc.prepareSeries(config, file(), "year", env), []);
 });
 
 test("prepareSeries appends the translated aggregate type to the series label", () => {
     const config = {series: {foo: {label: "Outside temperature", views: {
-        year: view("wx/foo/max/P1D", "wx/foo", "max", "P1D", "group_temperature", "degree_C"),
-    }}}};
+                    year: view("wx/foo/max/P1D", "wx/foo", "max", "P1D", "group_temperature", "degree_C"),
+                }}}};
     const [series] = cc.prepareSeries(config, file(), "year", env);
     assert.strictEqual(series.label, "Outside temperature (Maximum)");
 });
@@ -134,9 +134,9 @@ test("markers use server statistics; sums get a legend total instead of mark poi
 test("min/max mark points are hoverable and show time, series and value", () => {
     const tipEnv = Object.assign({}, env, {formatDateTime: (ms) => "T" + ms});
     const config = {series: {outTemp: Object.assign({}, chartConfig.temp.series.outTemp, {
-        views: {day: view("wx/outTemp/avg/PT1H", "wx/outTemp", "avg", "PT1H", "group_temperature", "degree_C")}})}};
+                views: {day: view("wx/outTemp/avg/PT1H", "wx/outTemp", "avg", "PT1H", "group_temperature", "degree_C")}})}};
     const data = file({series: {"wx/outTemp/avg/PT1H": {unit: "degree_F", group: "group_temperature",
-        points: [[0, 3600, 41]]}}});
+                points: [[0, 3600, 41]]}}});
     const built = cc.buildOption({view: "day", data: data, chartConfig: config, env: tipEnv});
     const markPoint = built.option.series[0].markPoint;
     assert.notStrictEqual(markPoint.silent, true);
@@ -239,8 +239,8 @@ test("buildOption: visible max marker expands the value axis beyond averaged yea
         },
     });
     const annualConfig = {series: {outTemp: {label: "Temperature", lineColor: "#b44242",
-        showMaxMarkPoint: "true",
-        views: {year: view("wx/outTemp/avg/P1D", "wx/outTemp", "avg", "P1D", "group_temperature", "degree_C")}}}};
+                showMaxMarkPoint: "true",
+                views: {year: view("wx/outTemp/avg/P1D", "wx/outTemp", "avg", "P1D", "group_temperature", "degree_C")}}}};
     const option = cc.buildOption({view: "year", data: annual, chartConfig: annualConfig, env: env}).option;
     assert.ok(option.yAxis[0].max > 40);
     assert.strictEqual(option.series[0].markPoint.data[0].coord[1], 40);
@@ -248,16 +248,49 @@ test("buildOption: visible max marker expands the value axis beyond averaged yea
 
 test("scatter dataReferences null out points whose reference is zero or missing", () => {
     const config = {series: {
-        speed: {label: "Speed", views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
-        dir: {label: "Dir", plotType: "scatter", dataReferences: "speed",
-            views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_direction", "degree_compass")}},
-    }};
+            speed: {label: "Speed", views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
+            dir: {label: "Dir", plotType: "scatter", dataReferences: "speed",
+                views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_direction", "degree_compass")}},
+        }};
     const data = file({series: {
-        "wx/s/none/native": {unit: "km_per_hour", group: "group_speed", points: [[0, 300, 5], [300, 600, 0]]},
-        "wx/d/none/native": {unit: "degree_compass", group: "group_direction", points: [[0, 300, 90], [300, 600, 180], [600, 900, 200]]},
-    }});
+            "wx/s/none/native": {unit: "km_per_hour", group: "group_speed", points: [[0, 300, 5], [300, 600, 0]]},
+            "wx/d/none/native": {unit: "degree_compass", group: "group_direction", points: [[0, 300, 90], [300, 600, 180], [600, 900, 200]]},
+        }});
     const prepared = cc.prepareSeries(config, data, "day", env);
-    assert.deepStrictEqual(cc.scatterData(prepared[1], prepared), [[300000, 90], [600000, null], [900000, null]]);
+    assert.deepStrictEqual(cc.scatterData(prepared[1], prepared), [[300000, 90, 5], [600000, null, 0], [900000, null, null]]);
+});
+
+test("scatter with dataReferences works like Live: reference-only series, label, symbolSize data, tooltip", () => {
+    const config = {series: {
+            dist: {label: "Distance", plotType: "scatter", dataReferences: "count", decimals: "0", lineColor: "#fc7f03",
+                symbol: "path://M0 0", symbolSize: "function (data) { return 5 + 3 * Math.sqrt(data[2]); }",
+                views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_distance", "km"),
+                    week: view("wx/d/avg/PT1H", "wx/d", "avg", "PT1H", "group_distance", "km")}},
+            count: {label: "Strikes", plotType: "scatter", decimals: "0",
+                views: {day: view("wx/c/none/native", "wx/c", null, "native", "group_count", "count"),
+                    week: Object.assign(view("wx/c/sum/PT1H", "wx/c", "sum", "PT1H", "group_count", "count"), {show: false})}},
+        }};
+    const data = file({period: "week", series: {
+            "wx/d/avg/PT1H": {unit: "km", group: "group_distance", points: [[0, 3600, 12], [3600, 7200, 30]]},
+            "wx/c/sum/PT1H": {unit: "count", group: "group_count", points: [[0, 3600, 4], [3600, 7200, 0]]},
+        }, observations: {}});
+    const built = cc.buildOption({view: "week", data: data, chartConfig: config, env: env});
+    const option = built.option;
+    assert.deepStrictEqual(option.series.filter((s) => s.id !== cc.DAY_NIGHT).map((s) => s.id), ["dist"]);
+    assert.strictEqual(option.yAxis.length, 1);
+    assert.strictEqual(option.series[0].name, "Strikes / Distance (Average)");
+    assert.deepStrictEqual(option.legend.data, [{name: "Strikes / Distance (Average)", icon: "path://M0 0"}]);
+    assert.deepStrictEqual(option.series[0].data, [[3600000, 12, 4], [7200000, null, 0]]);
+    assert.strictEqual(option.series[0].symbolSize(option.series[0].data[0]), 11);
+    assert.match(option.tooltip.formatter([{axisValue: 1800000}]), /Strikes \/ Distance \(Average\).*4 \/ 12/s);
+    assert.strictEqual(option.tooltip.formatter([{axisValue: 5400000}]), "");
+    assert.strictEqual(cc.hasData(built.series), true);
+    assert.strictEqual(built.series.find((s) => s.id === "count").referenceOnly, true);
+    // without references a scatter series is drawn on its own (unlike Live)
+    const alone = cc.buildOption({view: "day", data: file({series: {
+                "wx/c/none/native": {unit: "count", group: "group_count", points: [[0, 300, 2]]},
+            }}), chartConfig: {series: {count: config.series.count}}, env: env}).option;
+    assert.deepStrictEqual(alone.series.filter((s) => s.id !== cc.DAY_NIGHT).map((s) => s.id), ["count"]);
 });
 
 test("hasData ignores null values and counts zero as data", () => {

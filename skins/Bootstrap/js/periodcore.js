@@ -1,774 +1,421 @@
 /*
- * Period charts: pure ECharts option building for the Day/Week/Month/Year views
- * (docs/historic-data-contract.md, sections 3 and 6). No DOM access; formatting, unit conversion and
- * ECharts helpers are injected through `env`, so the module is testable with node.
- *
- * env = {
- *   format(value, decimals) -> string, unitString(shown, unitLabel) -> string,
- *   unitLabel(targetUnit) -> string | [singular, plural], targetUnit(group) -> unit,
- *   convert(value, fromUnit, toUnit) -> number, decode(text) -> text, text(key) -> string,
- *   formatInterval(startMs, endMs, resolution) -> string, formatDateTime(ms) -> string, axisLabel(valueMs) -> string,
- *   clipRect(rect, coordSys) -> rect | undefined
- * }
+ * Pure logic of the period views Day / Week / Month / Year (no DOM access).
+ * Contract: docs/historic-data-contract.md. Usable in the browser (global `PeriodCore`, needs the
+ * global `luxon`) and in node:test (module.exports, luxon passed to `create`).
  */
 (function (root, factory) {
     if (typeof module === "object" && module.exports) {
-        module.exports = factory();
+        module.exports = factory;
     } else {
-        root.PeriodChartCore = factory();
+        root.PeriodCore = factory(root.luxon);
     }
-}(typeof self !== "undefined" ? self : this, function () {
+}(typeof self !== "undefined" ? self : this, function (luxon) {
     "use strict";
+    const DateTime = luxon.DateTime;
 
-    const BASE_COLOR = "#111111";
-    const BACKGROUND_COLOR = BASE_COLOR + "0a";
-    const NIGHT_MODIFIER = 0x1a;
-    const DAY_NIGHT = "__daynight";
-    const PROVISIONAL_OPACITY = 0.45;
-    const X_MIN_INTERVAL = {day: 3 * 3600000, week: 86400000};
-    const AGGREGATE_LABELS = {
-        min: "min",
-        avg: "avg",
-        max: "max",
-        sum: "Sum",
-        count: "Count",
-        first: "First",
-        last: "Last",
-        vecavg: "avg",
-        vecdir: "Vector direction",
+    const VIEWS = ["live", "day", "week", "month", "year"];
+    const PERIOD_VIEWS = ["day", "week", "month", "year"];
+    const ROLLING_VIEWS = ["week", "month", "year"];
+    const ROLLING_DAYS = {week: 8, month: 32, year: 367};
+    const ID_PATTERN = {
+        day: /^\d{8}$/,
+        week: /^\d{8}$/,
+        month: /^\d{6}(?:\d{2})?$/,
+        year: /^\d{4}(?:\d{2}){0,2}$/,
     };
+    const ROUTE_ID_PATTERN = {week: /^\d{1,8}$/, month: /^\d{1,8}$/, year: /^\d{1,8}$/};
+    const UNIT = {day: "days", week: "weeks", month: "months", year: "years"};
 
-    function boolOption(value, defaultValue) {
-        if (value === undefined || value === null || value === "") {
-            return defaultValue;
+    /** Luxon zone for weewxData.config.station_timezone (IANA name or "+HH:mm"). */
+    function zoneName(stationTimezone) {
+        if (stationTimezone === undefined || stationTimezone === null || stationTimezone === "" || stationTimezone === "local") {
+            return "local";
         }
-        if (typeof value === "boolean") {
-            return value;
+        if (/^[+-]\d{1,2}(:\d{2})?$/.test(stationTimezone)) {
+            return "UTC" + stationTimezone;
         }
-        return String(value).trim().toLowerCase() === "true";
+        return stationTimezone;
     }
 
-    function numberOption(value, defaultValue) {
-        if (value === undefined || value === null || value === "") {
-            return defaultValue;
-        }
-        let number = Number(value);
-        return Number.isFinite(number) ? number : defaultValue;
+    function isPeriodView(view) {
+        return PERIOD_VIEWS.indexOf(view) >= 0;
     }
 
-    function asList(value) {
-        if (value === undefined || value === null || value === "") {
-            return [];
-        }
-        return Array.isArray(value) ? value : String(value).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    function hasRolling(view) {
+        return ROLLING_VIEWS.indexOf(view) >= 0;
     }
 
-    function escapeHtml(text) {
-        return String(text).replace(/[&<>"']/g, function (c) {
-            return {"&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"}[c];
-        });
-    }
-
-    function effectiveTarget(env, fromUnit, toUnit) {
-        if (!fromUnit || !toUnit || fromUnit === toUnit || typeof env.canConvert !== "function") {
-            return toUnit || fromUnit;
-        }
-        return env.canConvert(fromUnit, toUnit) ? toUnit : fromUnit;
-    }
-
-    function convertValue(env, value, fromUnit, toUnit) {
-        if (value === null || value === undefined || !Number.isFinite(value)) {
+    /** Start of the calendar period with id `id` (local 00:00, first instant after a DST gap). */
+    function periodStart(view, id, zone) {
+        if (!isValidIdFormat(view, id)) {
             return null;
         }
-        if (!fromUnit || !toUnit || fromUnit === toUnit) {
-            return value;
+        let year = Number(id.substring(0, 4));
+        let month = id.length >= 6 ? Number(id.substring(4, 6)) : 1;
+        let day = id.length >= 8 ? Number(id.substring(6, 8)) : 1;
+        let dt = DateTime.fromObject({year: year, month: month, day: day}, {zone: zone});
+        if (!dt.isValid || dt.year !== year || dt.month !== month || dt.day !== day) {
+            return null;
         }
-        let converted = env.convert(value, fromUnit, toUnit);
-        return Number.isFinite(converted) ? converted : null;
+        return dt.startOf("day");
     }
 
-    /** Index of the point p with p.start < t <= p.end in points sorted by start, or -1. */
-    function findPoint(points, t) {
-        let lo = 0;
-        let hi = points.length - 1;
-        while (lo <= hi) {
-            let mid = (lo + hi) >> 1;
-            let p = points[mid];
-            if (t <= p.start) {
-                hi = mid - 1;
-            } else if (t > p.end) {
-                lo = mid + 1;
-            } else {
-                return mid;
-            }
-        }
-        return -1;
+    function periodEnd(view, id, zone) {
+        let start = periodStart(view, id, zone);
+        return start === null ? null : start.plus({[UNIT[view]]: 1}).startOf("day");
     }
 
-    /** Converted statistics of an observation: {name: {value, ms?, unitLabel, decimals}}. */
-    function convertStats(env, observation, seriesTarget, seriesGroup) {
-        let result = {};
-        if (!observation || !observation.stats) {
-            return result;
+    function isValidIdFormat(view, id) {
+        return typeof id === "string" && ID_PATTERN[view] !== undefined && ID_PATTERN[view].test(id);
+    }
+
+    /** Valid period id; week ids must start on the configured first weekday (0 = Monday … 6 = Sunday). */
+    function isValidId(view, id, zone, weekStart) {
+        let start = periodStart(view, id, zone);
+        if (start === null) {
+            return false;
         }
-        let statUnits = observation.stat_units || {};
-        for (let name of Object.keys(observation.stats)) {
-            let raw = observation.stats[name];
-            if (raw === null || raw === undefined) {
-                continue;
-            }
-            let unit = observation.unit;
-            let group = observation.group;
-            if (statUnits[name]) {
-                unit = statUnits[name][0];
-                group = statUnits[name][1];
-            }
-            let target = group === seriesGroup && seriesTarget ? seriesTarget : env.targetUnit(group) || unit;
-            target = effectiveTarget(env, unit, target);
-            let value = Array.isArray(raw) ? raw[0] : raw;
-            let converted = convertValue(env, value, unit, target);
-            if (converted === null) {
-                continue;
-            }
-            result[name] = {
-                value: converted,
-                ms: Array.isArray(raw) && raw[1] !== null && raw[1] !== undefined ? raw[1] * 1000 : null,
-                unitLabel: env.unitLabel(target),
-                group: group,
-            };
+        if (view === "week") {
+            return start.weekday === Number(weekStart) + 1;
         }
-        return result;
+        return true;
+    }
+
+    /** Normalizes date-style period URLs (for example a day within a requested week). */
+    function normalizeId(view, id, zone, weekStart) {
+        if (!isValidIdFormat(view, id)) {
+            return null;
+        }
+        if (view === "year") {
+            id = id.substring(0, 4);
+        } else if (view === "month") {
+            id = id.substring(0, 6);
+        } else if (view === "week") {
+            let date = periodStart("day", id, zone);
+            if (date === null) {
+                return null;
+            }
+            id = periodIdAt("week", date.toMillis(), zone, weekStart);
+        }
+        return isValidId(view, id, zone, weekStart) ? id : null;
+    }
+
+    function isPeriodPrefix(view, prefix) {
+        return (view === "month" && /^\d{4}$/.test(prefix))
+            || (view === "week" && (/^\d{4}$/.test(prefix) || /^\d{6}$/.test(prefix)));
+    }
+
+    function prefixRange(view, prefix, zone) {
+        if (!isPeriodPrefix(view, prefix)) {
+            return null;
+        }
+        let year = Number(prefix.substring(0, 4));
+        let month = prefix.length === 6 ? Number(prefix.substring(4, 6)) : 1;
+        let start = DateTime.fromObject({year: year, month: month, day: 1}, {zone: zone});
+        if (!start.isValid || start.year !== year || start.month !== month) {
+            return null;
+        }
+        let unit = prefix.length === 6 ? "months" : "years";
+        return {start: start.startOf("day"), end: start.plus({[unit]: 1}).startOf("day")};
+    }
+
+    function formatId(view, dt) {
+        if (view === "year") {
+            return dt.toFormat("yyyy");
+        }
+        if (view === "month") {
+            return dt.toFormat("yyyyMM");
+        }
+        return dt.toFormat("yyyyMMdd");
+    }
+
+    /** Id of the calendar period containing epoch milliseconds `ms`, `(start, end]` semantics are
+     *  irrelevant here: an instant belongs to the period whose local date contains it. */
+    function periodIdAt(view, ms, zone, weekStart) {
+        let dt = DateTime.fromMillis(ms, {zone: zone});
+        if (view === "week") {
+            let offset = (dt.weekday - (Number(weekStart) + 1) + 7) % 7;
+            dt = dt.minus({days: offset});
+        }
+        return formatId(view, dt);
+    }
+
+    /** Calendar-adjacent period id (`delta` periods later/earlier). */
+    function shiftId(view, id, delta, zone) {
+        let start = periodStart(view, id, zone);
+        if (start === null) {
+            return null;
+        }
+        return formatId(view, start.plus({[UNIT[view]]: delta}));
+    }
+
+    function compareIds(a, b) {
+        return a < b ? -1 : (a > b ? 1 : 0);
+    }
+
+    /** View opened from a time axis label of `view` (year → month → week → day), null for day. */
+    const DRILL_DOWN = {year: "month", month: "week", week: "day"};
+
+    /** {view, id} of the drill-down period containing epoch milliseconds `ms`, null for day. */
+    function drillDown(view, ms, zone, weekStart) {
+        let target = DRILL_DOWN[view];
+        return target ? {view: target, id: periodIdAt(target, ms, zone, weekStart)} : null;
     }
 
     /**
-     * Resolves the series of one chart for one view against a period file.
-     * Returns [{id, label, plotType, color, decimals, yAxisIndex, unitLabel, group, resolution,
-     *           aggregateType, points: [{start, end, value, provisional}] (ms, converted), stats, options, missing}]
+     * Period of `toView` opened by its tab while calendar period `fromId` of `fromView` is shown.
+     * Coarser view: the period containing the start of `fromId` (a week belongs to the month/year
+     * of its first day). Finer view: the remembered selection if it lies in `fromId`, else the
+     * running period if `fromId` is running, else the first period starting in `fromId` (not before
+     * `firstId`, the first archive period). undefined if the tab has no context (same view, no
+     * calendar period shown).
+     * opts = {zone, weekStart, nowMs, remembered, firstId}
      */
-    function prepareSeries(chartConfig, data, view, env) {
-        let prepared = [];
-        let seriesConfigs = chartConfig && chartConfig.series ? chartConfig.series : {};
-        let visible = function (id) {
-            let options = seriesConfigs[id];
-            let viewConfig = options && options.views ? options.views[view] : undefined;
-            return viewConfig !== undefined && viewConfig.show !== false;
+    function tabTargetId(fromView, fromId, toView, opts) {
+        if (!isPeriodView(fromView) || !isPeriodView(toView) || fromView === toView) {
+            return undefined;
+        }
+        let start = periodStart(fromView, fromId, opts.zone);
+        if (start === null) {
+            return undefined;
+        }
+        let startMs = start.toMillis();
+        if (PERIOD_VIEWS.indexOf(toView) > PERIOD_VIEWS.indexOf(fromView)) {
+            return periodIdAt(toView, startMs, opts.zone, opts.weekStart);
+        }
+        let endMs = periodEnd(fromView, fromId, opts.zone).toMillis();
+        let inside = function (id) {
+            let s = periodStart(toView, id, opts.zone);
+            return s !== null && s.toMillis() >= startMs && s.toMillis() < endMs;
         };
-        // series referenced by a visible series (dataReferences) are needed even if hidden
-        let referenced = {};
-        for (let seriesId of Object.keys(seriesConfigs)) {
-            if (visible(seriesId)) {
-                for (let ref of asList(seriesConfigs[seriesId].dataReferences)) {
-                    if (ref !== seriesId) {
-                        referenced[ref] = true;
-                    }
-                }
-            }
+        if (opts.remembered && inside(opts.remembered)) {
+            return opts.remembered;
         }
-        for (let seriesId of Object.keys(seriesConfigs)) {
-            let options = seriesConfigs[seriesId];
-            let viewConfig = options.views ? options.views[view] : undefined;
-            if (!viewConfig || (viewConfig.show === false && !referenced[seriesId])) {
-                continue;
-            }
-            let fileSeries = data.series ? data.series[viewConfig.key] : undefined;
-            let group = viewConfig.obs_group || (fileSeries ? fileSeries.group : options.obs_group);
-            let target = viewConfig.target_unit || env.targetUnit(group) || (fileSeries ? fileSeries.unit : undefined);
-            if (fileSeries) {
-                target = effectiveTarget(env, fileSeries.unit, target);
-            }
-            let points = [];
-            if (fileSeries && Array.isArray(fileSeries.points)) {
-                for (let p of fileSeries.points) {
-                    let value = p[2] === null ? null : convertValue(env, p[2], fileSeries.unit, target);
-                    points.push({start: p[0] * 1000, end: p[1] * 1000, value: value, provisional: p[3] === 1});
-                }
-            }
-            let plotType = options.plotType || "line";
-            let ownReferences = asList(options.dataReferences).filter(function (ref) { return ref !== seriesId; });
-            let baseLabel = env.decode(options.label || seriesId);
-            let label = baseLabel;
-            let aggregateType = viewConfig.aggregate_type;
-            if (aggregateType && aggregateType !== "none") {
-                label += " (" + env.text(AGGREGATE_LABELS[aggregateType] || aggregateType) + ")";
-            }
-            prepared.push({
-                id: seriesId,
-                label: label,
-                baseLabel: baseLabel,
-                plotType: plotType,
-                // like Live: a scatter series without own references that another series references is
-                // only a data source; hidden series are only loaded for their referencing series
-                referenceOnly: viewConfig.show === false
-                    || (plotType === "scatter" && ownReferences.length === 0 && referenced[seriesId] === true),
-                color: options.lineColor,
-                decimals: numberOption(options.decimals, group === "group_direction" ? 0 : 1),
-                yAxisIndex: numberOption(options.yAxisIndex, 0),
-                unitLabel: env.unitLabel(target),
-                group: group,
-                resolution: viewConfig.resolution,
-                aggregateType: aggregateType || null,
-                points: points,
-                stats: convertStats(env, data.observations ? data.observations[viewConfig.observation] : undefined, target, group),
-                options: options,
-                missing: fileSeries === undefined,
-            });
+        if (opts.nowMs >= startMs && opts.nowMs < endMs) {
+            return periodIdAt(toView, opts.nowMs, opts.zone, opts.weekStart);
         }
-        // Live naming of scatter series: "<reference> / <series>"
-        for (let series of prepared) {
-            if (series.plotType !== "scatter") {
-                continue;
-            }
-            let refs = references(series, prepared);
-            if (refs.length > 0) {
-                series.label = refs.map(function (ref) { return ref.baseLabel; }).join(" / ") + " / " + series.label;
-            }
+        let id = periodIdAt(toView, startMs, opts.zone, opts.weekStart);
+        if (!inside(id)) {
+            id = shiftId(toView, id, 1, opts.zone);
         }
-        return prepared;
+        if (opts.firstId && compareIds(id, opts.firstId) < 0 && inside(opts.firstId)) {
+            id = opts.firstId;
+        }
+        return id;
     }
 
-    /** Prepared series named by the dataReferences of `series`. */
-    function references(series, all) {
-        return asList(series.options.dataReferences).map(function (id) {
-            return id === series.id ? undefined : all.find(function (s) { return s.id === id; });
-        }).filter(Boolean);
-    }
-
-    function lineData(points) {
-        let result = [];
-        let previous = null;
-        for (let p of points) {
-            if (previous !== null && p.start > previous.end) {
-                // archive gap between records / buckets: break the line
-                result.push([(previous.end + p.start) / 2, null]);
-            }
-            result.push([p.end, p.value]);
-            previous = p;
+    /** Distinct drill-down period ids of all local days touching [startMs, endMs]. */
+    function drillDownIds(view, startMs, endMs, zone, weekStart) {
+        let target = DRILL_DOWN[view];
+        if (!target) {
+            return [];
         }
-        return result;
-    }
-
-    /** Value of `reference` in the bucket ending at `t` (null if none). */
-    function referenceValue(reference, t) {
-        let index = findPoint(reference.points, t);
-        return index < 0 ? null : reference.points[index].value;
+        let ids = [];
+        let day = DateTime.fromMillis(startMs, {zone: zone}).startOf("day");
+        while (day.toMillis() <= endMs) {
+            let id = periodIdAt(target, Math.max(day.toMillis(), startMs), zone, weekStart);
+            if (ids.indexOf(id) < 0) {
+                ids.push(id);
+            }
+            day = day.plus({days: 1});
+        }
+        return ids;
     }
 
     /**
-     * Scatter points [end, value, reference values...] (Live layout, e.g. for symbolSize functions);
-     * the value is null where a referenced value is 0 / missing.
+     * Next selectable period in direction `step` (+1/-1) starting at `id`, skipping periods for which
+     * `isSelectable(id)` is false, never beyond `currentId` (running period) or before `firstId`.
+     * Returns null at the boundaries.
      */
-    function scatterData(series, all) {
-        let refs = references(series, all);
-        return series.points.map(function (p) {
-            let value = p.value;
-            let point = [p.end, value];
-            for (let reference of refs) {
-                let referenced = referenceValue(reference, p.end);
-                if (referenced === null || referenced === 0) {
-                    value = null;
-                }
-                point.push(referenced);
-            }
-            point[1] = value;
-            return point;
-        });
-    }
-
-    function hasData(prepared) {
-        return prepared.some(function (series) {
-            if (series.referenceOnly) {
-                return false;
-            }
-            if (series.plotType === "scatter") {
-                return scatterData(series, prepared).some(function (point) {
-                    return Number.isFinite(point[1]);
-                });
-            }
-            return series.points.some(function (point) {
-                return Number.isFinite(point.value);
-            });
-        });
-    }
-
-    function barRenderer(series, env) {
-        return function (params, api) {
-            let value = api.value(2);
-            if (value === null || value === undefined || Number.isNaN(value)) {
+    function neighbourId(view, id, step, zone, currentId, firstId, isSelectable, maxSteps) {
+        let limit = maxSteps === undefined ? 4000 : maxSteps;
+        let candidate = id;
+        for (let i = 0; i < limit; i++) {
+            candidate = shiftId(view, candidate, step, zone);
+            if (candidate === null) {
                 return null;
             }
-            let start = api.coord([api.value(0), value]);
-            let end = api.coord([api.value(1), 0]);
-            let x = Math.min(start[0], end[0]);
-            let width = Math.abs(end[0] - start[0]);
-            if (width > 3) {
-                x += 0.5;
-                width -= 1;
-            }
-            let rect = {x: x, y: Math.min(start[1], end[1]), width: width, height: Math.abs(end[1] - start[1])};
-            let shape = typeof env.clipRect === "function" ? env.clipRect(rect, params.coordSys) : rect;
-            if (!shape) {
+            if (currentId !== undefined && currentId !== null && compareIds(candidate, currentId) > 0) {
                 return null;
             }
-            return {
-                type: "rect",
-                shape: shape,
-                style: {fill: series.color, opacity: api.value(3) === 1 ? PROVISIONAL_OPACITY : 1},
-            };
-        };
-    }
-
-    function tooltipHeaderRow(text) {
-        return "<tr><td colspan=\"2\" style=\"font-size: x-small;\">" + escapeHtml(text) + "</td></tr>";
-    }
-
-    function tooltipValueRow(color, label, shown) {
-        let marker = "<span style=\"display:inline-block;margin-right:4px;border-radius:10px;width:10px;height:10px;background-color:"
-            + escapeHtml(color || "#999") + ";\"></span>";
-        return "<tr style=\"font-size: small;\"><td>" + marker + escapeHtml(label)
-            + "</td><td style=\"text-align: right; padding-left: 10px; font-weight: bold;\">" + escapeHtml(shown) + "</td></tr>";
-    }
-
-    /** Tooltip of a min/max mark point: time of the extreme, series and value. */
-    function extremeTooltip(series, name, env) {
-        let stat = series && series.stats ? series.stats[name] : undefined;
-        if (!stat || stat.ms === null || stat.ms === undefined) {
-            return "";
-        }
-        let formatted = env.format(stat.value, series.decimals);
-        let shown = formatted + env.unitString(formatted, series.unitLabel);
-        let header = typeof env.formatDateTime === "function" ? env.formatDateTime(stat.ms) : String(stat.ms);
-        let label = (series.baseLabel || series.label) + " (" + env.text(AGGREGATE_LABELS[name] || name) + ")";
-        return "<table>" + tooltipHeaderRow(header) + tooltipValueRow(series.color, label, shown) + "</table>";
-    }
-
-    /** Server-side statistics as mark points / mark line (§6, E6). */
-    function markers(series, env, axis) {
-        let result = {};
-        let format = function (value) { return env.format(value, series.decimals); };
-        // Raw record extremes are not comparable with summed buckets or vector directions.
-        let comparable = series.aggregateType !== "sum" && series.aggregateType !== "vecdir" && series.group !== "group_direction";
-        let points = [];
-        let wanted = [["max", boolOption(series.options.showMaxMarkPoint, false), "top"],
-            ["min", boolOption(series.options.showMinMarkPoint, false), "bottom"]];
-        for (let [name, show, position] of wanted) {
-            let stat = series.stats[name];
-            if (!show || !comparable || !stat || stat.ms === null) {
-                continue;
+            if (firstId !== undefined && firstId !== null && compareIds(candidate, firstId) < 0) {
+                return null;
             }
-            let tip = extremeTooltip(series, name, env);
-            // Extremes come from whole-day summaries and may lie just outside a rolling axis.
-            let x = axis ? Math.min(Math.max(stat.ms, axis.startMs), axis.endMs) : stat.ms;
-            points.push({
-                coord: [x, stat.value],
-                name: name,
-                label: {show: true, position: position, formatter: format(stat.value)},
-                tooltip: {formatter: function () { return tip; }},
-            });
+            if (isSelectable === undefined || isSelectable(candidate)) {
+                return candidate;
+            }
         }
-        if (points.length > 0) {
-            // Hoverable labels; the item tooltip is used for showTip, the axis tooltip via markerHover.
-            result.markPoint = {symbolSize: 0, emphasis: {disabled: true}, tooltip: {trigger: "item"}, data: points};
-        }
-        let avg = series.stats.avg;
-        if (boolOption(series.options.showAvgMarkLine, false) && comparable && avg) {
-            let label = format(avg.value) + env.unitString(format(avg.value), series.unitLabel);
-            result.markLine = {
-                silent: true,
-                symbol: "none",
-                data: [{yAxis: avg.value, name: "avg", label: {formatter: label}}],
-            };
-        }
-        return result;
+        return null;
     }
 
-    /** Legend suffix with the period total (sum series) or vector mean direction. */
-    function statSuffix(series, env) {
-        let stat = null;
-        let symbol = "";
-        if (series.aggregateType === "sum" && series.stats.sum) {
-            stat = series.stats.sum;
-            symbol = "\u03a3 ";
-        } else if (series.group === "group_direction" && series.stats.vecdir) {
-            stat = series.stats.vecdir;
-            symbol = "\u00d8 ";
-        }
-        if (stat === null) {
-            return "";
-        }
-        let decimals = series.group === "group_direction" ? 0 : series.decimals;
-        let shown = env.format(stat.value, decimals);
-        return " (" + symbol + shown + env.unitString(shown, stat.unitLabel) + ")";
-    }
-
-    function echartsSeries(series, all, env, z, axis) {
-        let base = {
-            id: series.id,
-            name: series.label,
-            yAxisIndex: series.yAxisIndex,
-            z: z,
-        };
-        if (series.plotType === "bar") {
-            return Object.assign(base, {
-                type: "custom",
-                renderItem: barRenderer(series, env),
-                dimensions: ["start", "end", "value", "provisional", "center"],
-                encode: {x: 4, y: 2},
-                data: series.points.map(function (p) {
-                    return [p.start, p.end, p.value, p.provisional ? 1 : 0, (p.start + p.end) / 2];
-                }),
-                itemStyle: {color: series.color},
-                clip: true,
-            }, markers(series, env, axis));
-        }
-        let symbol = series.options.symbol || (series.plotType === "scatter" ? "circle" : "none");
-        let result = Object.assign(base, {
-            type: series.plotType === "scatter" ? "scatter" : "line",
-            data: series.plotType === "scatter" ? scatterData(series, all) : lineData(series.points),
-            symbol: symbol,
-            symbolKeepAspect: true,
-            itemStyle: {color: series.color},
-            clip: true,
-        }, markers(series, env, axis));
-        let symbolSize = series.options.symbolSize;
-        if (symbolSize !== undefined && symbolSize !== "") {
-            result.symbolSize = Number.isFinite(Number(symbolSize)) ? Number(symbolSize) : symbolFunction(symbolSize);
-        } else if (series.plotType === "scatter") {
-            result.symbolSize = 4;
-        }
-        if (result.type === "line") {
-            result.showSymbol = symbol !== "none";
-            result.connectNulls = false;
-            result.lineStyle = {width: numberOption(series.options.lineWidth, 1), color: series.color};
-        }
-        return result;
-    }
-
-    function symbolFunction(source) {
+    /** Parses "#week/20261115" → {view: "week", id: "20261115"}; "#week" → rolling (id null). */
+    function parseHash(hash) {
+        let value = (hash || "").replace(/^#/, "");
         try {
-            // same semantics as [LiveCharts] symbolSize (function expression)
-            let fn = new Function("return " + source)();
-            return typeof fn === "function" || Number.isFinite(fn) ? fn : 4;
+            value = decodeURIComponent(value);
         } catch (e) {
-            return 4;
+            // keep raw value
         }
+        if (value === "" || value === "live") {
+            return {view: "live", id: null};
+        }
+        let parts = value.split("/");
+        let view = parts[0];
+        if (!isPeriodView(view) || parts.length > 2) {
+            return null;
+        }
+        let id = parts.length === 2 && parts[1] !== "" ? parts[1] : null;
+        if (id !== null && !isValidIdFormat(view, id)
+                && !(ROUTE_ID_PATTERN[view] && ROUTE_ID_PATTERN[view].test(id))) {
+            return null;
+        }
+        return {view: view, id: id};
     }
 
-    function yAxes(prepared, env, chartOptions) {
-        let axes = [];
-        for (let series of prepared) {
-            let index = series.yAxisIndex;
-            let axis = axes[index] || (axes[index] = {series: []});
-            axis.series.push(series);
+    function formatHash(view, id) {
+        if (view === "live") {
+            return "";
         }
-        let result = [];
-        for (let i = 0; i < axes.length; i++) {
-            let axis = axes[i] || {series: []};
-            let first = axis.series[0] || {options: {}, decimals: 1};
-            let options = first.options;
-            let decimals = first.decimals;
-            let unit = first.unitLabel;
-            let item = {
-                name: Array.isArray(unit) && unit.length > 1 ? unit[1] : (unit || ""),
-                type: "value",
-                alignTicks: true,
-                scale: true,
-                interval: numberOption(options.interval, undefined),
-                minInterval: numberOption(options.minInterval, undefined),
-                maxInterval: numberOption(options.maxInterval, undefined),
-                splitNumber: numberOption(options.splitNumber, undefined),
-                nameTextStyle: {fontWeight: "bold"},
-                axisLabel: {
-                    fontSize: numberOption(options.labelFontSize, 11),
-                    formatter: function (value) {
-                        let roundedInteger = Math.round(value);
-                        if (Math.abs(value - roundedInteger) <= 1e-9) {
-                            return env.format(roundedInteger, 0);
-                        }
-                        let scaled = value * Math.pow(10, decimals);
-                        if (Math.abs(scaled - Math.round(scaled)) > 1e-9 && decimals > 0) {
-                            return "";
-                        }
-                        return env.format(value, Math.max(decimals, 1));
-                    },
-                },
-            };
-            let group = first.group;
-            if (group === "group_speed" || group === "group_distance" || group === "group_radiation" || group === "group_rain") {
-                item.min = 0;
-            }
-            if (group === "group_percent") {
-                item.min = 0;
-                item.max = 100;
-            }
-            if (group === "group_direction") {
-                item.min = 0;
-                item.max = 360;
-                item.minInterval = 90;
-                item.maxInterval = 90;
-            }
-            let hasBars = axis.series.some(function (s) { return s.plotType === "bar"; });
-            let allPositive = axis.series.every(function (s) {
-                return s.points.every(function (p) { return p.value === null || p.value >= 0; });
-            });
-            if (hasBars && allPositive && item.min === undefined) {
-                item.min = 0;   // bars grow from zero
-            }
-            let dataValues = [];
-            let markerValues = [];
-            for (let series of axis.series) {
-                for (let point of series.points) {
-                    if (Number.isFinite(point.value)) {
-                        dataValues.push(point.value);
-                    }
-                }
-                let comparable = series.aggregateType !== "sum" && series.aggregateType !== "vecdir"
-                    && series.group !== "group_direction";
-                if (!comparable) {
-                    continue;
-                }
-                if (boolOption(series.options.showMinMarkPoint, false) && series.stats.min
-                    && Number.isFinite(series.stats.min.value)) {
-                    markerValues.push(series.stats.min.value);
-                }
-                if (boolOption(series.options.showMaxMarkPoint, false) && series.stats.max
-                    && Number.isFinite(series.stats.max.value)) {
-                    markerValues.push(series.stats.max.value);
-                }
-            }
-            if (dataValues.length > 0 && markerValues.length > 0) {
-                let dataMin = Math.min.apply(null, dataValues);
-                let dataMax = Math.max.apply(null, dataValues);
-                let extentMin = Math.min(dataMin, Math.min.apply(null, markerValues));
-                let extentMax = Math.max(dataMax, Math.max.apply(null, markerValues));
-                let padding = Math.max((extentMax - extentMin) * 0.05, Math.pow(10, -decimals));
-                if (item.min === undefined && extentMin < dataMin) {
-                    item.min = extentMin - padding;
-                }
-                if (item.max === undefined && extentMax > dataMax) {
-                    item.max = extentMax + padding;
-                }
-            }
-            if (options.yAxisMin !== undefined && options.yAxisMin !== "") {
-                item.min = numberOption(options.yAxisMin, item.min);
-            }
-            result.push(item);
-        }
-        if (result.length === 0) {
-            result.push({type: "value", scale: true});
-        }
-        return result;
+        return "#" + view + (id ? "/" + id : "");
     }
 
-    function colorModifier(extent) {
-        return Math.round(NIGHT_MODIFIER * Math.max(0, Math.min(1, extent))).toString(16).padStart(2, "0");
+    function pad(value, width, character) {
+        let s = String(value);
+        while (s.length < width) {
+            s = character + s;
+        }
+        return s;
     }
 
-    /** Day/night background (E2) from the sun events of the file; day and week views only. */
-    function dayNightSeries(sunEvents, axis) {
-        let areas = [];
-        for (let i = 0; i + 1 < sunEvents.length; i++) {
-            let from = sunEvents[i];
-            let to = sunEvents[i + 1];
-            areas.push([{
-                xAxis: from[0] * 1000,
-                itemStyle: {
-                    color: {
-                        type: "linear", x: 0, y: 0, x2: 1, y2: 0, global: false,
-                        colorStops: [{offset: 0, color: BASE_COLOR + colorModifier(from[1])},
-                            {offset: 1, color: BASE_COLOR + colorModifier(to[1])}],
-                    },
-                },
-            }, {xAxis: to[0] * 1000}]);
-        }
-        return {
-            id: DAY_NIGHT,
-            name: DAY_NIGHT,
-            type: "line",
-            data: [[axis.startMs, null], [axis.endMs, null]],
-            symbol: "none",
-            silent: true,
-            tooltip: {show: false},
-            markArea: {silent: true, data: areas},
-            z: 0,
+    /** strftime subset `%d %e %m %y %Y %b %B %a %A %%` with localized names from period_titles. */
+    function formatDate(fmt, dt, titles) {
+        titles = titles || {};
+        let names = function (key, index, fallback) {
+            let list = titles[key];
+            return Array.isArray(list) && list[index] !== undefined ? list[index] : fallback;
         };
+        return String(fmt).replace(/%([deymYbBaA%])/g, function (match, token) {
+            switch (token) {
+                case "d": return pad(dt.day, 2, "0");
+                case "e": return String(dt.day);
+                case "m": return pad(dt.month, 2, "0");
+                case "y": return pad(dt.year % 100, 2, "0");
+                case "Y": return String(dt.year);
+                case "b": return names("month_abbr", dt.month - 1, dt.toFormat("LLL"));
+                case "B": return names("month_names", dt.month - 1, dt.toFormat("LLLL"));
+                case "a": return names("day_abbr", dt.weekday - 1, dt.toFormat("ccc"));
+                case "A": return names("day_names", dt.weekday - 1, dt.toFormat("cccc"));
+                case "%": return "%";
+            }
+            return match;
+        });
+    }
+
+    const DEFAULT_TITLES = {day: "%d.%m.%Y", week: "%d.%m.%Y", month: "%B %Y", year: "%Y"};
+
+    function titleFormat(titles, view) {
+        return titles && titles[view] ? titles[view] : DEFAULT_TITLES[view];
+    }
+
+    /** Title of a calendar period (week = "first–last", each with the week format). */
+    function calendarTitle(view, id, zone, titles) {
+        let start = periodStart(view, id, zone);
+        if (start === null) {
+            return "";
+        }
+        let fmt = titleFormat(titles, view);
+        if (view === "week") {
+            let last = start.plus({days: 6});
+            return formatDate(fmt, start, titles) + "\u2013" + formatDate(fmt, last, titles);
+        }
+        return formatDate(fmt, start, titles);
+    }
+
+    /** Title of a rolling window [startMs, endMs]: date range formatted with the day format. */
+    function rollingTitle(startMs, endMs, zone, titles) {
+        let fmt = titleFormat(titles, "day");
+        let start = DateTime.fromMillis(startMs, {zone: zone});
+        let end = DateTime.fromMillis(endMs, {zone: zone});
+        return formatDate(fmt, start, titles) + "\u2013" + formatDate(fmt, end, titles);
+    }
+
+    /** Nominal rolling window ending at `nowMs` (N × 86400 s, no rounding). */
+    function rollingWindow(view, nowMs) {
+        return {start: nowMs - ROLLING_DAYS[view] * 86400000, end: nowMs};
     }
 
     /**
-     * Hover state of the min/max mark points. With tooltip.trigger "axis" ECharts always prefers the
-     * axis tooltip, so the axis formatter shows the extreme while a mark point label is hovered.
+     * Resolves a requested route against the current state.
+     * route: {view, id} (id null = rolling for week/month/year, default for day).
+     * Returns {view, id, rolling, replace} where `replace` signals that the hash must be rewritten.
      */
-    function markerHover(prepared, env) {
-        return {
-            tip: null,
-            enter: function (seriesIndex, name) {
-                let series = prepared[seriesIndex];
-                this.tip = series && (name === "min" || name === "max") ? extremeTooltip(series, name, env) || null : null;
-                return this.tip !== null;
-            },
-            leave: function () {
-                let hovered = this.tip !== null;
-                this.tip = null;
-                return hovered;
-            },
-        };
-    }
-
-    function formatValue(series, value, env) {
-        let formatted = env.format(value, series.decimals);
-        return formatted + env.unitString(formatted, series.unitLabel);
-    }
-
-    function tooltipFormatter(prepared, env, hover, all) {
-        all = all || prepared;
-        return function (params) {
-            if (hover && hover.tip) {
-                return hover.tip;
-            }
-            let list = Array.isArray(params) ? params : [params];
-            if (list.length === 0) {
-                return "";
-            }
-            let t = list[0].axisValue !== undefined ? list[0].axisValue : (list[0].value ? list[0].value[0] : undefined);
-            if (t === undefined) {
-                return "";
-            }
-            let html = "<table>";
-            let lastHeader = null;
-            let rows = 0;
-            for (let series of prepared) {
-                let index = findPoint(series.points, t);
-                let point = index < 0 ? null : series.points[index];
-                let refs = series.plotType === "scatter" ? references(series, all) : [];
-                let refValues = point === null ? [] : refs.map(function (ref) { return referenceValue(ref, point.end); });
-                let hiddenByReference = refValues.some(function (value) { return value === null || value === 0; });
-                let showNone = boolOption(series.options.showTooltipValueNone, series.plotType === "bar");
-                if ((point === null || point.value === null || hiddenByReference) && !showNone) {
-                    continue;
-                }
-                if (point !== null) {
-                    let header = env.formatInterval(point.start, point.end, series.resolution);
-                    if (header !== lastHeader) {
-                        html += tooltipHeaderRow(header);
-                        lastHeader = header;
-                    }
-                }
-                let shown = "-";
-                if (point !== null && point.value !== null && !hiddenByReference) {
-                    // scatter with dataReferences: "<reference values> / <value>" like the Live label
-                    shown = refValues.map(function (value, i) { return formatValue(refs[i], value, env) + " / "; }).join("")
-                        + formatValue(series, point.value, env);
-                    if (point.provisional) {
-                        shown += " (" + env.text("provisional") + ")";
-                    }
-                }
-                html += tooltipValueRow(series.color, series.label, shown);
-                rows++;
-            }
-            return rows > 0 ? html + "</table>" : "";
-        };
-    }
-
-    /**
-     * Complete ECharts option for one chart.
-     * ctx = {view, data, chartConfig, env, legendSelected}
-     */
-    function buildOption(ctx) {
-        let env = ctx.env;
-        let data = ctx.data;
-        let chartOptions = ctx.chartConfig || {};
-        let all = prepareSeries(chartOptions, data, ctx.view, env);
-        let prepared = all.filter(function (s) { return !s.referenceOnly; });
-        let hover = markerHover(prepared, env);
-        let axisSpan = data.axis || data.period_span;
-        let axis = {startMs: axisSpan.start * 1000, endMs: axisSpan.end * 1000};
-        let series = [];
-        let z = prepared.length + 1;
-        let suffixes = {};
-        let legend = [];
-        for (let s of prepared) {
-            series.push(echartsSeries(s, all, env, z--, axis));
-            suffixes[s.label] = statSuffix(s, env);
-            let item = {name: s.label};
-            let symbol = s.options.symbol;
-            if (symbol !== undefined && symbol !== "none") {
-                item.icon = symbol;
-            }
-            legend.push(item);
+    function resolveRoute(route, ctx) {
+        if (route === null) {
+            return {view: "live", id: null, rolling: false, replace: true};
         }
-        let sunEvents = Array.isArray(data.sun_events) ? data.sun_events : [];
-        if ((ctx.view === "day" || ctx.view === "week") && sunEvents.length > 1) {
-            series.push(dayNightSeries(sunEvents, axis));
+        if (route.view === "live") {
+            return {view: "live", id: null, rolling: false, replace: false};
         }
-        let option = {
-            animation: boolOption(chartOptions.animation, true),
-            textStyle: {fontSize: numberOption(chartOptions.fontSize, 10)},
-            backgroundColor: BACKGROUND_COLOR,
-            color: prepared.map(function (s) { return s.color; }),
-            toolbox: {
-                show: true,
-                top: 10,
-                feature: {
-                    dataZoom: {
-                        yAxisIndex: "none",
-                    },
-                },
-            },
-            legend: {
-                type: "plain",
-                top: 10,
-                data: legend,
-                formatter: function (name) { return name + (suffixes[name] || ""); },
-            },
-            tooltip: {
-                trigger: "axis",
-                axisPointer: {type: "line", snap: true},
-                show: true,
-                confine: true,
-                formatter: tooltipFormatter(prepared, env, hover, all),
-            },
-            xAxis: {
-                type: "time",
-                min: axis.startMs,
-                max: axis.endMs,
-                minInterval: X_MIN_INTERVAL[ctx.view],
-                axisLine: {show: false},
-                axisTick: {show: false},
-                splitLine: {show: true},
-                axisLabel: {
-                    hideOverlap: true,
-                    formatter: env.axisLabel,
-                    rich: {day: {fontSize: "10px", fontWeight: "bold"}},
-                },
-            },
-            yAxis: yAxes(prepared, env, chartOptions),
-            series: series,
-        };
-        if (ctx.legendSelected) {
-            option.legend.selected = ctx.legendSelected;
+        let view = route.view;
+        let currentId = periodIdAt(view, ctx.nowMs, ctx.zone, ctx.weekStart);
+        if (route.invalid === true || (route.id !== null && !isValidId(view, route.id, ctx.zone, ctx.weekStart))) {
+            if (view === "day") {
+                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
+            }
+            return {view: view, id: route.id, rolling: false, replace: false, invalid: true};
         }
-        return {option: option, series: all, hover: hover};
+        if (ctx.generateHistory === false) {
+            if (view === "day") {
+                return {view: view, id: currentId, rolling: false, replace: route.id !== currentId};
+            }
+            if (route.id === null) {
+                return {view: view, id: null, rolling: true, replace: false};
+            }
+            return {view: view, id: route.id, rolling: false, replace: false};
+        }
+        if (route.id === null) {
+            if (view === "day") {
+                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
+            }
+            return {view: view, id: null, rolling: true, replace: false};
+        }
+        if (compareIds(route.id, currentId) > 0) {
+            if (view === "day") {
+                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
+            }
+            return {view: view, id: route.id, rolling: false, replace: false};
+        }
+        return {view: view, id: route.id, rolling: false, replace: false};
     }
 
     return {
-        BACKGROUND_COLOR: BACKGROUND_COLOR,
-        DAY_NIGHT: DAY_NIGHT,
-        boolOption: boolOption,
-        numberOption: numberOption,
-        escapeHtml: escapeHtml,
-        findPoint: findPoint,
-        convertStats: convertStats,
-        prepareSeries: prepareSeries,
-        hasData: hasData,
-        lineData: lineData,
-        scatterData: scatterData,
-        barRenderer: barRenderer,
-        markers: markers,
-        extremeTooltip: extremeTooltip,
-        markerHover: markerHover,
-        statSuffix: statSuffix,
-        yAxes: yAxes,
-        dayNightSeries: dayNightSeries,
-        tooltipFormatter: tooltipFormatter,
-        buildOption: buildOption,
+        VIEWS: VIEWS,
+        PERIOD_VIEWS: PERIOD_VIEWS,
+        ROLLING_VIEWS: ROLLING_VIEWS,
+        ROLLING_DAYS: ROLLING_DAYS,
+        zoneName: zoneName,
+        isPeriodView: isPeriodView,
+        hasRolling: hasRolling,
+        isValidIdFormat: isValidIdFormat,
+        isValidId: isValidId,
+        normalizeId: normalizeId,
+        isPeriodPrefix: isPeriodPrefix,
+        prefixRange: prefixRange,
+        periodStart: periodStart,
+        periodEnd: periodEnd,
+        periodIdAt: periodIdAt,
+        shiftId: shiftId,
+        compareIds: compareIds,
+        drillDown: drillDown,
+        drillDownIds: drillDownIds,
+        tabTargetId: tabTargetId,
+        neighbourId: neighbourId,
+        parseHash: parseHash,
+        formatHash: formatHash,
+        formatDate: formatDate,
+        calendarTitle: calendarTitle,
+        rollingTitle: rollingTitle,
+        rollingWindow: rollingWindow,
+        resolveRoute: resolveRoute,
     };
 }));
