@@ -1,226 +1,319 @@
 "use strict";
-// node --test tests/js
 const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
+const assert = require("node:assert");
 const path = require("node:path");
-const vm = require("node:vm");
+const cc = require(path.join(__dirname, "..", "..", "skins", "Bootstrap", "js", "periodchartcore.js"));
 
-const jsDir = path.join(__dirname, "..", "..", "skins", "Bootstrap", "js");
-const sandbox = {};
-vm.runInNewContext(fs.readFileSync(path.join(jsDir, "luxon.min.js"), "utf8") + "\nthis.luxon = luxon;", sandbox);
-const luxon = sandbox.luxon;
-const core = require(path.join(jsDir, "periodcore.js"))(luxon);
-
-const BERLIN = "Europe/Berlin";
-const ms = (iso) => luxon.DateTime.fromISO(iso, {zone: BERLIN}).toMillis();
-
-const TITLES = {
-    day: "%d.%m.%Y", week: "%d.%m.%Y", month: "%B %Y", year: "%Y",
-    month_names: ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"],
-    month_abbr: ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"],
-    day_names: ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"],
-    day_abbr: ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+const env = {
+    format: (v, d) => Number(v).toFixed(d),
+    unitString: (shown, unit) => (Array.isArray(unit) ? unit[1] : (unit || "")),
+    unitLabel: (t) => ({degree_C: "°C", degree_F: "°F", mm: " mm", inch: " in", degree_compass: "°", km_per_hour: " km/h"})[t],
+    targetUnit: (g) => ({group_temperature: "degree_C", group_rain: "mm", group_direction: "degree_compass", group_speed: "km_per_hour"})[g],
+    convert: (v, from, to) => {
+        if (from === "degree_F" && to === "degree_C") return (v - 32) * 5 / 9;
+        if (from === "inch" && to === "mm") return v * 25.4;
+        if (from === "mile_per_hour" && to === "km_per_hour") return v * 1.609344;
+        return v;
+    },
+    decode: (t) => t,
+    text: (k) => ({max: "Maximum", avg: "Average", Sum: "Sum"})[k] || k,
+    formatInterval: (s, e) => s + "-" + e,
+    axisLabel: (v) => String(v),
+    clipRect: (r) => r,
 };
 
-test("zoneName", () => {
-    assert.equal(core.zoneName("Europe/Berlin"), "Europe/Berlin");
-    assert.equal(core.zoneName("+01:00"), "UTC+01:00");
-    assert.equal(core.zoneName("-05:30"), "UTC-05:30");
-    assert.equal(core.zoneName(undefined), "local");
-    assert.ok(luxon.DateTime.now().setZone(core.zoneName("+01:00")).isValid);
+function file(extra) {
+    return Object.assign({
+        schema_version: 1, kind: "calendar", period: "day", period_id: "20261118", state: "running",
+        period_span: {start: 1000, end: 4600}, axis: {start: 1000, end: 4600},
+        observations: {
+            "wx/outTemp": {unit: "degree_F", group: "group_temperature", count: 3,
+                stats: {min: [32, 1600], max: [50, 2200], avg: 41}},
+            "wx/rain": {unit: "inch", group: "group_rain", count: 3, stats: {sum: 1, max: [0.5, 1900]}},
+            "wx/wind": {unit: "mile_per_hour", group: "group_speed", count: 3,
+                stats: {vecavg: 10, vecdir: 270}, stat_units: {vecdir: ["degree_compass", "group_direction"]}},
+        },
+        series: {
+            "wx/outTemp/none/native": {unit: "degree_F", group: "group_temperature",
+                points: [[700, 1000, 32], [1000, 1300, 50], [1900, 2200, null], [2200, 2500, 41, 1]]},
+            "wx/rain/sum/PT1H": {unit: "inch", group: "group_rain",
+                points: [[0, 3600, 1], [3600, 7200, null, 1]]},
+            "wx/wind/vecdir/PT1H": {unit: "degree_compass", group: "group_direction",
+                points: [[0, 3600, 270], [3600, 7200, 90, 1]]},
+        },
+        sun_events: [[1000, 1, "start"], [2000, 0.5, "rising"], [4600, 0, "end"]],
+    }, extra || {});
+}
+
+function view(key, observation, aggregate, resolution, group, target) {
+    return {key: key, observation: observation, aggregate_type: aggregate, resolution: resolution,
+        obs_group: group, target_unit: target};
+}
+
+const chartConfig = {
+    temp: {series: {outTemp: {label: "Temperature", lineColor: "#b44242", decimals: "1",
+                showMaxMarkPoint: "true", showMinMarkPoint: "true", showAvgMarkLine: "true",
+                views: {day: view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C")}}}},
+    rain: {series: {rain: {label: "Rain", plotType: "bar", decimals: "1", lineColor: "#428bca",
+                showMaxMarkPoint: "true",
+                views: {day: view("wx/rain/sum/PT1H", "wx/rain", "sum", "PT1H", "group_rain", "mm")}}}},
+    dir: {series: {windDir: {label: "Direction", plotType: "scatter", decimals: "0",
+                views: {day: view("wx/wind/vecdir/PT1H", "wx/wind", "vecdir", "PT1H", "group_direction", "degree_compass")}}}},
+    missing: {series: {foo: {label: "Foo", views: {day: view("wx/foo/none/native", "wx/foo", null, "native", "", "")}}}},
+};
+
+test("findPoint uses (start, end] intervals", () => {
+    const points = [{start: 0, end: 10}, {start: 10, end: 20}, {start: 30, end: 40}];
+    assert.strictEqual(cc.findPoint(points, 0), -1);
+    assert.strictEqual(cc.findPoint(points, 10), 0);
+    assert.strictEqual(cc.findPoint(points, 10.5), 1);
+    assert.strictEqual(cc.findPoint(points, 25), -1);
+    assert.strictEqual(cc.findPoint(points, 40), 2);
+    assert.strictEqual(cc.findPoint(points, 41), -1);
 });
 
-test("parseHash / formatHash", () => {
-    assert.deepEqual(core.parseHash(""), {view: "live", id: null});
-    assert.deepEqual(core.parseHash("#"), {view: "live", id: null});
-    assert.deepEqual(core.parseHash("#live"), {view: "live", id: null});
-    assert.deepEqual(core.parseHash("#week"), {view: "week", id: null});
-    assert.deepEqual(core.parseHash("#week/"), {view: "week", id: null});
-    assert.deepEqual(core.parseHash("#day/20261118"), {view: "day", id: "20261118"});
-    assert.deepEqual(core.parseHash("#month/202611"), {view: "month", id: "202611"});
-    assert.deepEqual(core.parseHash("#month/20190611"), {view: "month", id: "20190611"});
-    assert.deepEqual(core.parseHash("#year/2026"), {view: "year", id: "2026"});
-    assert.deepEqual(core.parseHash("#year/202511"), {view: "year", id: "202511"});
-    assert.deepEqual(core.parseHash("#year/25"), {view: "year", id: "25"});
-    assert.equal(core.parseHash("#menu"), null);
-    assert.equal(core.parseHash("#day/2026"), null);
-    assert.equal(core.parseHash("#year/../x"), null);
-    assert.equal(core.parseHash("#day/20261118/x"), null);
-    assert.equal(core.formatHash("live", null), "");
-    assert.equal(core.formatHash("week", null), "#week");
-    assert.equal(core.formatHash("day", "20261118"), "#day/20261118");
+test("prepareSeries converts units, keeps provisional flags and flags missing series", () => {
+    const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", env);
+    assert.strictEqual(temp.points[0].start, 700000);
+    assert.strictEqual(temp.points[0].value, 0);
+    assert.strictEqual(temp.points[1].value, 10);
+    assert.strictEqual(temp.points[2].value, null);
+    assert.strictEqual(temp.points[3].provisional, true);
+    assert.strictEqual(temp.unitLabel, "°C");
+    assert.strictEqual(temp.label, "Temperature");
+    assert.deepStrictEqual(temp.stats.max, {value: 10, ms: 2200000, unitLabel: "°C", group: "group_temperature"});
+    assert.ok(Math.abs(temp.stats.avg.value - 5) < 1e-9);
+    const [missing] = cc.prepareSeries(chartConfig.missing, file(), "day", env);
+    assert.strictEqual(missing.missing, true);
+    assert.deepStrictEqual(missing.points, []);
 });
 
-test("period ids at instants, week_start", () => {
-    const t = ms("2026-11-18T12:00");  // Wednesday
-    assert.equal(core.periodIdAt("day", t, BERLIN, 6), "20261118");
-    assert.equal(core.periodIdAt("week", t, BERLIN, 6), "20261115");  // Sunday start
-    assert.equal(core.periodIdAt("week", t, BERLIN, 0), "20261116");  // Monday start
-    assert.equal(core.periodIdAt("week", ms("2026-11-15T00:00"), BERLIN, 6), "20261115");
-    assert.equal(core.periodIdAt("week", ms("2026-11-14T23:59"), BERLIN, 6), "20261108");
-    assert.equal(core.periodIdAt("month", t, BERLIN, 6), "202611");
-    assert.equal(core.periodIdAt("year", t, BERLIN, 6), "2026");
-    const utcLate = luxon.DateTime.fromISO("2026-11-18T23:30Z").toMillis();
-    assert.equal(core.periodIdAt("day", utcLate, BERLIN, 6), "20261119");
-    assert.equal(core.periodIdAt("day", utcLate, "UTC", 6), "20261118");
+test("prepareSeries excludes a series hidden for the selected view", () => {
+    const config = {series: {foo: {label: "Foo", views: {
+                    year: Object.assign(view("wx/foo/avg/P1D", "wx/foo", "avg", "P1D", "group_temperature", "degree_C"),
+                        {show: false}),
+                }}}};
+    assert.deepStrictEqual(cc.prepareSeries(config, file(), "year", env), []);
 });
 
-test("id validation", () => {
-    assert.ok(core.isValidId("day", "20240229", BERLIN, 6));
-    assert.ok(!core.isValidId("day", "20230229", BERLIN, 6));
-    assert.ok(!core.isValidId("month", "202613", BERLIN, 6));
-    assert.ok(core.isValidId("week", "20261115", BERLIN, 6));
-    assert.ok(!core.isValidId("week", "20261116", BERLIN, 6));
-    assert.ok(core.isValidId("week", "20261116", BERLIN, 0));
-    assert.ok(!core.isValidId("year", "26", BERLIN, 6));
+test("prepareSeries appends the translated aggregate type to the series label", () => {
+    const config = {series: {foo: {label: "Outside temperature", views: {
+                    year: view("wx/foo/max/P1D", "wx/foo", "max", "P1D", "group_temperature", "degree_C"),
+                }}}};
+    const [series] = cc.prepareSeries(config, file(), "year", env);
+    assert.strictEqual(series.label, "Outside temperature (Maximum)");
 });
 
-test("normalizeId canonicalizes year, month, and week date URLs", () => {
-    assert.equal(core.normalizeId("year", "202511", BERLIN, 6), "2025");
-    assert.equal(core.normalizeId("month", "20190611", BERLIN, 6), "201906");
-    assert.equal(core.normalizeId("week", "20261027", BERLIN, 0), "20261026");
-    assert.equal(core.normalizeId("week", "20261027", BERLIN, 6), "20261025");
-    assert.equal(core.normalizeId("month", "201913", BERLIN, 6), null);
-    assert.equal(core.normalizeId("week", "20260230", BERLIN, 6), null);
-    assert.equal(core.normalizeId("year", "25", BERLIN, 6), null);
+test("stat_units are used for statistics with a different unit", () => {
+    const [dir] = cc.prepareSeries(chartConfig.dir, file(), "day", env);
+    assert.strictEqual(dir.stats.vecdir.value, 270);
+    assert.strictEqual(dir.stats.vecdir.unitLabel, "°");
+    assert.ok(Math.abs(dir.stats.vecavg.value - 16.09344) < 1e-9);
+    assert.strictEqual(cc.statSuffix(dir, env), " (Ø 270°)");
 });
 
-test("period prefixes resolve to local calendar-year and month ranges", () => {
-    const year = core.prefixRange("week", "2019", BERLIN);
-    assert.equal(year.start.toISO(), "2019-01-01T00:00:00.000+01:00");
-    assert.equal(year.end.toISO(), "2020-01-01T00:00:00.000+01:00");
-    const month = core.prefixRange("week", "201910", BERLIN);
-    assert.equal(month.start.toISO(), "2019-10-01T00:00:00.000+02:00");
-    assert.equal(month.end.toISO(), "2019-11-01T00:00:00.000+01:00");
-    assert.equal(core.prefixRange("month", "201910", BERLIN), null);
+test("line data is drawn at bucket end and broken at gaps", () => {
+    const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", env);
+    const data = cc.lineData(temp.points);
+    assert.deepStrictEqual(data.map((d) => d[0]), [1000000, 1300000, 1600000, 2200000, 2500000]);
+    assert.strictEqual(data[2][1], null);
 });
 
-test("calendar spans are local, 23/25 h days", () => {
-    const span = (view, id) => (core.periodEnd(view, id, BERLIN) - core.periodStart(view, id, BERLIN)) / 3600000;
-    assert.equal(span("day", "20260329"), 23);
-    assert.equal(span("day", "20261025"), 25);
-    assert.equal(span("day", "20261118"), 24);
-    assert.equal(span("week", "20260329"), 7 * 24 - 1);
-    assert.equal(core.periodStart("month", "202611", BERLIN).toISO(), "2026-11-01T00:00:00.000+01:00");
-    assert.equal(core.periodEnd("year", "2026", BERLIN).toISO(), "2027-01-01T00:00:00.000+01:00");
+test("markers use server statistics; sums get a legend total instead of mark points", () => {
+    const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", env);
+    const m = cc.markers(temp, env);
+    assert.deepStrictEqual(m.markPoint.data.map((p) => p.coord), [[2200000, 10], [1600000, 0]]);
+    const clamped = cc.markers(temp, env, {startMs: 1700000, endMs: 2000000});
+    assert.deepStrictEqual(clamped.markPoint.data.map((p) => p.coord), [[2000000, 10], [1700000, 0]]);
+    assert.ok(Math.abs(m.markLine.data[0].yAxis - 5) < 1e-9);
+    const [rain] = cc.prepareSeries(chartConfig.rain, file(), "day", env);
+    assert.deepStrictEqual(cc.markers(rain, env), {});
+    assert.strictEqual(cc.statSuffix(rain, env), " (Σ 25.4 mm)");
 });
 
-test("midnight DST gap starts at first existing instant", () => {
-    // America/Santiago 2022-09-11: 00:00 -> 01:00
-    const start = core.periodStart("day", "20220911", "America/Santiago");
-    assert.equal(start.hour, 1);
-    assert.equal(start.day, 11);
+test("min/max mark points are hoverable and show time, series and value", () => {
+    const tipEnv = Object.assign({}, env, {formatDateTime: (ms) => "T" + ms});
+    const config = {series: {outTemp: Object.assign({}, chartConfig.temp.series.outTemp, {
+                views: {day: view("wx/outTemp/avg/PT1H", "wx/outTemp", "avg", "PT1H", "group_temperature", "degree_C")}})}};
+    const data = file({series: {"wx/outTemp/avg/PT1H": {unit: "degree_F", group: "group_temperature",
+                points: [[0, 3600, 41]]}}});
+    const built = cc.buildOption({view: "day", data: data, chartConfig: config, env: tipEnv});
+    const markPoint = built.option.series[0].markPoint;
+    assert.notStrictEqual(markPoint.silent, true);
+    assert.strictEqual(markPoint.tooltip.trigger, "item");
+    const maxTip = markPoint.data[0].tooltip.formatter();
+    assert.match(maxTip, /T2200000/);
+    assert.match(maxTip, /Temperature \(Maximum\)/);   // base label, not "Temperature (Average)"
+    assert.match(maxTip, /10\.0°C/);
+    assert.match(maxTip, /#b44242/);
+    assert.match(markPoint.data[1].tooltip.formatter(), /T1600000.*Temperature \(min\).*0\.0°C/s);
+
+    const formatter = built.option.tooltip.formatter;
+    const axisParams = [{axisValue: 3600000}];
+    assert.match(formatter(axisParams), /Temperature \(Average\)/);
+    assert.strictEqual(built.hover.enter(0, "max"), true);
+    assert.strictEqual(formatter(axisParams), maxTip);
+    assert.strictEqual(built.hover.leave(), true);
+    assert.match(formatter(axisParams), /Temperature \(Average\)/);
+    assert.strictEqual(built.hover.leave(), false);
+    assert.strictEqual(built.hover.enter(5, "max"), false);
+    assert.strictEqual(built.hover.enter(0, "avg"), false);
 });
 
-test("shiftId and neighbourId", () => {
-    assert.equal(core.shiftId("day", "20261231", 1, BERLIN), "20270101");
-    assert.equal(core.shiftId("week", "20261025", 1, BERLIN), "20261101");
-    assert.equal(core.shiftId("week", "20261101", -1, BERLIN), "20261025");
-    assert.equal(core.shiftId("month", "202601", -1, BERLIN), "202512");
-    assert.equal(core.shiftId("year", "2026", 1, BERLIN), "2027");
-
-    const available = new Set(["20261110", "20261114", "20261118"]);
-    const sel = (id) => available.has(id);
-    assert.equal(core.neighbourId("day", "20261118", -1, BERLIN, "20261118", null, sel), "20261114");
-    assert.equal(core.neighbourId("day", "20261114", -1, BERLIN, "20261118", null, sel), "20261110");
-    assert.equal(core.neighbourId("day", "20261110", -1, BERLIN, "20261118", "20261105", sel), null);
-    assert.equal(core.neighbourId("day", "20261118", 1, BERLIN, "20261118", null, sel), null);
-    assert.equal(core.neighbourId("day", "20261117", 1, BERLIN, "20261118", null), "20261118");
+test("extreme tooltip escapes labels and needs a timestamp", () => {
+    const series = {label: "<b>", color: "#000", decimals: 1, unitLabel: "°C",
+        stats: {max: {value: 1, ms: 5000}, min: {value: 0, ms: null}}};
+    assert.match(cc.extremeTooltip(series, "max", env), /&lt;b&gt; \(Maximum\)/);
+    assert.strictEqual(cc.extremeTooltip(series, "min", env), "");
 });
 
-test("formatDate tokens and titles", () => {
-    const dt = luxon.DateTime.fromISO("2026-03-05T10:00", {zone: BERLIN});
-    assert.equal(core.formatDate("%d.%m.%Y %e %y %b %B %a %A %% %H", dt, TITLES),
-        "05.03.2026 5 26 Mär März Do Donnerstag % %H");
-    assert.equal(core.calendarTitle("day", "20261118", BERLIN, TITLES), "18.11.2026");
-    assert.equal(core.calendarTitle("week", "20261116", BERLIN, TITLES), "16.11.2026\u201322.11.2026");
-    assert.equal(core.calendarTitle("month", "202611", BERLIN, TITLES), "November 2026");
-    assert.equal(core.calendarTitle("year", "2026", BERLIN, TITLES), "2026");
-    assert.equal(core.calendarTitle("month", "202611", BERLIN, {month: "%m/%Y"}), "11/2026");
-    assert.equal(core.calendarTitle("day", "20261118", BERLIN, null), "18.11.2026");
+test("bars span start..end, are clipped and provisional bars are lighter", () => {
+    const [rain] = cc.prepareSeries(chartConfig.rain, file(), "day", env);
+    const render = cc.barRenderer(rain, env);
+    const values = [0, 3600000, 25.4, 1];
+    const api = {value: (i) => values[i], coord: ([x, y]) => [x / 10000, 100 - y]};
+    const shape = render({coordSys: {}}, api);
+    assert.strictEqual(shape.type, "rect");
+    assert.strictEqual(shape.shape.x, 0.5);
+    assert.strictEqual(shape.shape.width, 359);
+    assert.ok(Math.abs(shape.shape.height - 25.4) < 1e-9);
+    assert.ok(shape.style.opacity < 1);
+    values[2] = NaN;
+    assert.strictEqual(render({coordSys: {}}, api), null);
 });
 
-test("rolling windows are exactly N x 86400 s", () => {
-    const now = ms("2026-03-30T10:07");  // after DST change
-    for (const [view, days] of Object.entries({week: 8, month: 32, year: 367})) {
-        const w = core.rollingWindow(view, now);
-        assert.equal(w.end - w.start, days * 86400000);
-    }
-    const w = core.rollingWindow("week", now);
-    assert.equal(core.rollingTitle(w.start, w.end, BERLIN, TITLES), "22.03.2026\u201330.03.2026");
+test("buildOption: axis range, day/night only for day/week, tooltip with interval and provisional", () => {
+    const built = cc.buildOption({view: "day", data: file(), chartConfig: chartConfig.temp, env: env});
+    const option = built.option;
+    assert.strictEqual(option.xAxis.min, 1000000);
+    assert.strictEqual(option.xAxis.max, 4600000);
+    assert.strictEqual(option.toolbox.show, true);
+    assert.deepStrictEqual(option.toolbox.feature.dataZoom, {yAxisIndex: "none"});
+    assert.strictEqual(option.yAxis[0].axisLabel.formatter(5), "5");
+    assert.strictEqual(option.yAxis[0].axisLabel.formatter(5.5), "5.5");
+    assert.strictEqual(option.yAxis[0].axisLabel.formatter(1000), "1000");
+    assert.strictEqual(option.yAxis[0].axisLabel.formatter(1000.5), "1000.5");
+    assert.strictEqual(option.yAxis[0].axisLabel.formatter(4.9999999999), "5");
+    const dayNight = option.series.find((s) => s.id === cc.DAY_NIGHT);
+    assert.strictEqual(dayNight.markArea.data.length, 2);
+    assert.strictEqual(dayNight.markArea.data[0][0].xAxis, 1000000);
+    assert.strictEqual(option.legend.data.length, 1);
+    const html = option.tooltip.formatter([{axisValue: 2400000}]);
+    assert.match(html, /2200000-2500000/);
+    assert.match(html, /5\.0°C \(provisional\)/);
+    assert.strictEqual(option.tooltip.formatter([{axisValue: 1700000}]), "");
+
+    const month = file({period: "month"});
+    const monthOption = cc.buildOption({view: "month", data: month, chartConfig: chartConfig.temp, env: env}).option;
+    assert.strictEqual(monthOption.series.find((s) => s.id === cc.DAY_NIGHT), undefined);
 });
 
-test("resolveRoute", () => {
-    const ctx = {nowMs: ms("2026-11-18T12:00"), zone: BERLIN, weekStart: 6, defaultDayId: null};
-    const r = (view, id, c) => core.resolveRoute({view: view, id: id}, c || ctx);
-    assert.deepEqual(r("live", null), {view: "live", id: null, rolling: false, replace: false});
-    assert.deepEqual(core.resolveRoute(null, ctx), {view: "live", id: null, rolling: false, replace: true});
-    assert.deepEqual(r("day", null), {view: "day", id: "20261118", rolling: false, replace: true});
-    assert.deepEqual(r("day", null, {...ctx, defaultDayId: "20261117"}), {view: "day", id: "20261117", rolling: false, replace: true});
-    assert.deepEqual(r("day", "20261101"), {view: "day", id: "20261101", rolling: false, replace: false});
-    assert.deepEqual(r("day", "20261119"), {view: "day", id: "20261118", rolling: false, replace: true});
-    assert.deepEqual(r("week", null), {view: "week", id: null, rolling: true, replace: false});
-    assert.deepEqual(r("week", "20261116"), {view: "week", id: "20261116", rolling: false, replace: false, invalid: true});
-    assert.deepEqual(r("week", "20261115"), {view: "week", id: "20261115", rolling: false, replace: false});
-    assert.deepEqual(r("month", "202612"), {view: "month", id: "202612", rolling: false, replace: false});
-    assert.deepEqual(r("year", "2025"), {view: "year", id: "2025", rolling: false, replace: false});
-    assert.deepEqual(r("year", "2027"), {view: "year", id: "2027", rolling: false, replace: false});
-    assert.deepEqual(r("month", "202613"), {view: "month", id: "202613", rolling: false, replace: false, invalid: true});
+test("buildOption: bar charts start at zero, direction axis 0..360, legend selection kept", () => {
+    const rain = cc.buildOption({view: "day", data: file(), chartConfig: chartConfig.rain, env: env,
+        legendSelected: {"Rain (Sum)": false}}).option;
+    assert.strictEqual(rain.series[0].type, "custom");
+    assert.deepStrictEqual(rain.series[0].encode, {x: 4, y: 2});
+    assert.deepStrictEqual(rain.series[0].data.map((point) => point[4]), [1800000, 5400000]);
+    assert.strictEqual(rain.tooltip.axisPointer.snap, true);
+    assert.strictEqual(rain.yAxis[0].min, 0);
+    assert.deepStrictEqual(rain.legend.selected, {"Rain (Sum)": false});
+    assert.strictEqual(rain.legend.formatter("Rain (Sum)"), "Rain (Sum) (Σ 25.4 mm)");
+    const rainTip = rain.tooltip.formatter([{axisValue: 5000000}]);
+    assert.match(rainTip, /Rain.*-/);
+    const dir = cc.buildOption({view: "day", data: file(), chartConfig: chartConfig.dir, env: env}).option;
+    assert.strictEqual(dir.series[0].type, "scatter");
+    assert.strictEqual(dir.yAxis[0].max, 360);
+    assert.deepStrictEqual(dir.series[0].data, [[3600000, 270], [7200000, 90]]);
 });
 
-test("resolveRoute preserves explicit period ids when history generation is disabled", () => {
-    const ctx = {nowMs: ms("2026-11-18T12:00"), zone: BERLIN, weekStart: 6, generateHistory: false};
-    const r = (view, id) => core.resolveRoute({view: view, id: id}, ctx);
-    assert.deepEqual(r("day", "20261101"), {view: "day", id: "20261118", rolling: false, replace: true});
-    assert.deepEqual(r("day", "20261118"), {view: "day", id: "20261118", rolling: false, replace: false});
-    assert.deepEqual(r("week", "20261115"), {view: "week", id: "20261115", rolling: false, replace: false});
-    assert.deepEqual(r("month", "202611"), {view: "month", id: "202611", rolling: false, replace: false});
-    assert.deepEqual(r("year", null), {view: "year", id: null, rolling: true, replace: false});
-    assert.deepEqual(r("year", "2025"), {view: "year", id: "2025", rolling: false, replace: false});
+test("buildOption: visible max marker expands the value axis beyond averaged yearly points", () => {
+    const annual = file({
+        period: "year",
+        observations: {
+            "wx/outTemp": {unit: "degree_C", group: "group_temperature", count: 2,
+                stats: {min: [10, 1600], max: [40, 2200], avg: 20}},
+        },
+        series: {
+            "wx/outTemp/avg/P1D": {unit: "degree_C", group: "group_temperature",
+                points: [[1000, 2000, 19], [2000, 3000, 21]]},
+        },
+    });
+    const annualConfig = {series: {outTemp: {label: "Temperature", lineColor: "#b44242",
+                showMaxMarkPoint: "true",
+                views: {year: view("wx/outTemp/avg/P1D", "wx/outTemp", "avg", "P1D", "group_temperature", "degree_C")}}}};
+    const option = cc.buildOption({view: "year", data: annual, chartConfig: annualConfig, env: env}).option;
+    assert.ok(option.yAxis[0].max > 40);
+    assert.strictEqual(option.series[0].markPoint.data[0].coord[1], 40);
 });
 
-test("drillDown maps axis instants to the period one level below", () => {
-    assert.deepEqual(core.drillDown("year", ms("2026-11-15T00:00"), BERLIN, 0), {view: "month", id: "202611"});
-    // week_start 0 = Monday (WeeWX): Sunday 29.11. belongs to the week of Monday 23.11.
-    assert.deepEqual(core.drillDown("month", ms("2026-11-29T00:00"), BERLIN, 0), {view: "week", id: "20261123"});
-    assert.deepEqual(core.drillDown("month", ms("2026-11-29T00:00"), BERLIN, 6), {view: "week", id: "20261129"});
-    assert.deepEqual(core.drillDown("week", ms("2026-11-25T12:00"), BERLIN, 6), {view: "day", id: "20261125"});
-    assert.deepEqual(core.drillDown("week", ms("2026-11-26T00:00"), BERLIN, 6), {view: "day", id: "20261126"});
-    assert.equal(core.drillDown("day", ms("2026-11-26T12:00"), BERLIN, 6), null);
+test("scatter dataReferences null out points whose reference is zero or missing", () => {
+    const config = {series: {
+            speed: {label: "Speed", views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
+            dir: {label: "Dir", plotType: "scatter", dataReferences: "speed",
+                views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_direction", "degree_compass")}},
+        }};
+    const data = file({series: {
+            "wx/s/none/native": {unit: "km_per_hour", group: "group_speed", points: [[0, 300, 5], [300, 600, 0]]},
+            "wx/d/none/native": {unit: "degree_compass", group: "group_direction", points: [[0, 300, 90], [300, 600, 180], [600, 900, 200]]},
+        }});
+    const prepared = cc.prepareSeries(config, data, "day", env);
+    assert.deepStrictEqual(cc.scatterData(prepared[1], prepared), [[300000, 90, 5], [600000, null, 0], [900000, null, null]]);
 });
 
-test("drillDownIds lists every target period touched by the axis", () => {
-    assert.deepEqual(core.drillDownIds("week", ms("2026-11-22T10:07"), ms("2026-11-24T10:07"), BERLIN, 6),
-        ["20261122", "20261123", "20261124"]);
-    assert.deepEqual(core.drillDownIds("month", ms("2026-11-01T00:00"), ms("2026-11-15T00:00"), BERLIN, 0),
-        ["20261026", "20261102", "20261109"]);
-    // the axis end at midnight touches the following day (its label belongs there)
-    assert.deepEqual(core.drillDownIds("year", ms("2026-01-01T00:00"), ms("2027-01-01T00:00"), BERLIN, 0),
-        ["202601", "202602", "202603", "202604", "202605", "202606", "202607", "202608", "202609", "202610",
-            "202611", "202612", "202701"]);
-    assert.deepEqual(core.drillDownIds("day", 0, 86400000, BERLIN, 0), []);
+test("scatter with dataReferences works like Live: reference-only series, label, symbolSize data, tooltip", () => {
+    const config = {series: {
+            dist: {label: "Distance", plotType: "scatter", dataReferences: "count", decimals: "0", lineColor: "#fc7f03",
+                symbol: "path://M0 0", symbolSize: "function (data) { return 5 + 3 * Math.sqrt(data[2]); }",
+                views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_distance", "km"),
+                    week: view("wx/d/avg/PT1H", "wx/d", "avg", "PT1H", "group_distance", "km")}},
+            count: {label: "Strikes", plotType: "scatter", decimals: "0",
+                views: {day: view("wx/c/none/native", "wx/c", null, "native", "group_count", "count"),
+                    week: Object.assign(view("wx/c/sum/PT1H", "wx/c", "sum", "PT1H", "group_count", "count"), {show: false})}},
+        }};
+    const data = file({period: "week", series: {
+            "wx/d/avg/PT1H": {unit: "km", group: "group_distance", points: [[0, 3600, 12], [3600, 7200, 30]]},
+            "wx/c/sum/PT1H": {unit: "count", group: "group_count", points: [[0, 3600, 4], [3600, 7200, 0]]},
+        }, observations: {}});
+    const built = cc.buildOption({view: "week", data: data, chartConfig: config, env: env});
+    const option = built.option;
+    assert.deepStrictEqual(option.series.filter((s) => s.id !== cc.DAY_NIGHT).map((s) => s.id), ["dist"]);
+    assert.strictEqual(option.yAxis.length, 1);
+    assert.strictEqual(option.series[0].name, "Strikes / Distance (Average)");
+    assert.deepStrictEqual(option.legend.data, [{name: "Strikes / Distance (Average)", icon: "path://M0 0"}]);
+    assert.deepStrictEqual(option.series[0].data, [[3600000, 12, 4], [7200000, null, 0]]);
+    assert.strictEqual(option.series[0].symbolSize(option.series[0].data[0]), 11);
+    assert.match(option.tooltip.formatter([{axisValue: 1800000}]), /Strikes \/ Distance \(Average\).*4 \/ 12/s);
+    assert.strictEqual(option.tooltip.formatter([{axisValue: 5400000}]), "");
+    assert.strictEqual(cc.hasData(built.series), true);
+    assert.strictEqual(built.series.find((s) => s.id === "count").referenceOnly, true);
+    // without references a scatter series is drawn on its own (unlike Live)
+    const alone = cc.buildOption({view: "day", data: file({series: {
+                "wx/c/none/native": {unit: "count", group: "group_count", points: [[0, 300, 2]]},
+            }}), chartConfig: {series: {count: config.series.count}}, env: env}).option;
+    assert.deepStrictEqual(alone.series.filter((s) => s.id !== cc.DAY_NIGHT).map((s) => s.id), ["count"]);
 });
 
-test("tabTargetId opens the related period of another view", () => {
-    const opts = {zone: BERLIN, weekStart: 0, nowMs: ms("2026-11-29T17:00"), remembered: null, firstId: null};
-    // coarser: the period containing the start
-    assert.equal(core.tabTargetId("day", "20261125", "week", opts), "20261123");
-    assert.equal(core.tabTargetId("day", "20261125", "month", opts), "202611");
-    assert.equal(core.tabTargetId("day", "20261125", "year", opts), "2026");
-    assert.equal(core.tabTargetId("week", "20261228", "month", opts), "202612");
-    assert.equal(core.tabTargetId("week", "20261228", "year", opts), "2026");
-    assert.equal(core.tabTargetId("month", "202611", "year", opts), "2026");
-    // finer: remembered selection inside, running period, first period starting inside
-    assert.equal(core.tabTargetId("week", "20261116", "day", Object.assign({}, opts, {remembered: "20261118"})), "20261118");
-    assert.equal(core.tabTargetId("week", "20261116", "day", Object.assign({}, opts, {remembered: "20261125"})), "20261116");
-    assert.equal(core.tabTargetId("month", "202611", "day", opts), "20261129");
-    assert.equal(core.tabTargetId("month", "202610", "week", opts), "20261005");   // 1.10. is a Thursday
-    assert.equal(core.tabTargetId("year", "2025", "month", opts), "202501");
-    assert.equal(core.tabTargetId("year", "2025", "month", Object.assign({}, opts, {firstId: "202503"})), "202503");
-    assert.equal(core.tabTargetId("year", "2025", "day", Object.assign({}, opts, {firstId: "20240301"})), "20250101");
-    // no context
-    assert.equal(core.tabTargetId("day", "20261125", "day", opts), undefined);
-    assert.equal(core.tabTargetId("live", null, "day", opts), undefined);
-    assert.equal(core.tabTargetId("week", null, "day", opts), undefined);
+test("hasData ignores null values and counts zero as data", () => {
+    assert.strictEqual(cc.hasData([{plotType: "line", points: [{value: null}]}]), false);
+    assert.strictEqual(cc.hasData([{plotType: "bar", points: [{value: 0}]}]), true);
+    assert.strictEqual(cc.hasData([{plotType: "scatter", points: [{end: 1, value: null}], options: {}}]), false);
+});
+
+test("missing unit conversion keeps the database unit and its label", () => {
+    const noConv = Object.assign({}, env, {canConvert: (from, to) => !(from === "degree_F" && to === "degree_C")});
+    const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", noConv);
+    assert.strictEqual(temp.unitLabel, "°F");
+    assert.strictEqual(temp.points[1].value, 50);
+    assert.strictEqual(temp.stats.max.value, 50);
+    assert.strictEqual(temp.stats.max.unitLabel, "°F");
+});
+
+test("escapeHtml and option parsing", () => {
+    assert.strictEqual(cc.escapeHtml("<a href='x'>&</a>"), "&lt;a href=&#39;x&#39;&gt;&amp;&lt;/a&gt;");
+    assert.strictEqual(cc.boolOption("True", false), true);
+    assert.strictEqual(cc.boolOption(undefined, true), true);
+    assert.strictEqual(cc.boolOption(undefined, false), false);
+    assert.strictEqual(cc.boolOption("true", false), true);
+    assert.strictEqual(cc.numberOption("x", 3), 3);
+    assert.strictEqual(cc.numberOption("2", 3), 2);
 });

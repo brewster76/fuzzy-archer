@@ -456,9 +456,14 @@ outside the axis is drawn at the axis edge. They are drawn only for series
 whose values are comparable with the raw record extremes: not for `sum` or `vecdir` aggregations
 and not for direction series. Instead the legend shows the period total (`Σ`, statistic `sum`) of
 `sum` series and the vector mean direction (`Ø`, statistic `vecdir`) of direction series.
-`plotType = scatter` does not require `dataReferences` (unlike Live); if given, they name series
-ids of the same chart, and points whose referenced value at the same bucket end is `0`/`null` are
-hidden.
+`plotType = scatter` works like Live when `dataReferences` are given: they name series ids of the
+same chart, the series is labelled `<reference label> / <label>`, each point is
+`[end, value, reference values…]` (so `symbolSize` functions can use `data[2]`), points whose
+referenced value at the same bucket end is `0`/`null` are hidden, and the axis tooltip shows
+`<reference value> / <value>`. A scatter series without own references that another series
+references, or any referenced series with `show = false`, is only a data source: it is not drawn,
+has no legend entry and no y axis, but its data is still generated. Unlike Live, a scatter series
+that is neither referenced nor references anything is drawn on its own.
 
 ### 6.1 Resolution / aggregation priority
 
@@ -474,6 +479,9 @@ hidden.
 * Line/scatter series without `aggregateType` use `line_aggregate_type` (a documented,
   configurable view default).
 * `native` ignores `aggregateType`.
+* A series named in another series' `dataReferences` is forced to the referencing series'
+  resolution per view (its own `aggregateInterval` is ignored, its `aggregateType` kept), so the
+  bucket ends match. Conflicting forced resolutions and unknown references are logged.
 
 ### 6.2 Default statistics
 

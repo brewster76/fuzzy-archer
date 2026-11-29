@@ -85,6 +85,7 @@ class ViewSeries(object):
         self.resolution = resolution
         self.statistics = statistics
         self.show = show
+        self.needed = False     # hidden, but referenced by a visible series (dataReferences)
         self.key = series_key(binding, data_type, self.aggregate_type, resolution)
         self.obs_key = observation_key(binding, data_type)
 
@@ -95,11 +96,12 @@ class ViewSeries(object):
 
 
 class SeriesConfig(object):
-    def __init__(self, chart_id, series_id, options, views):
+    def __init__(self, chart_id, series_id, options, views, resolve=None):
         self.chart_id = chart_id
         self.series_id = series_id
         self.options = options      # scalar display options
         self.views = views          # view -> ViewSeries
+        self.resolve = resolve      # (view, resolution) -> ViewSeries with a forced resolution
 
 
 class ChartConfig(object):
@@ -183,7 +185,45 @@ class PeriodChartsConfig(object):
                 series.append(self._resolve_series(chart_id, series_id, series_section))
             except ValueError as e:
                 self._error("[PeriodCharts] [[%s]] [[[%s]]]: %s. Series skipped." % (chart_id, series_id, e))
+        self._apply_references(chart_id, series)
         return ChartConfig(chart_id, options, series)
+
+    def _apply_references(self, chart_id, series):
+        """dataReferences: referenced series use the grid of the referencing series (values are matched
+        by bucket end) and are generated even where they are hidden."""
+        by_id = {s.series_id: s for s in series}
+        forced = {}     # (series id, view) -> series id that forced the resolution
+        for s in series:
+            for ref_id in as_list(s.options.get('dataReferences')):
+                ref = by_id.get(ref_id)
+                if ref is None or ref is s:
+                    log.warning("[PeriodCharts] [[%s]] [[[%s]]]: dataReferences '%s' is not a series of "
+                                "this chart, ignored", chart_id, s.series_id, ref_id)
+                    continue
+                for view in PERIODS:
+                    vs = s.views[view]
+                    rv = ref.views[view]
+                    if rv.resolution != vs.resolution:
+                        owner = forced.get((ref_id, view))
+                        if owner is not None:
+                            log.warning("[PeriodCharts] [[%s]]: series '%s' is referenced with different "
+                                        "resolutions in view '%s'; keeping the one of '%s'",
+                                        chart_id, ref_id, view, owner)
+                            continue
+                        try:
+                            new_rv = ref.resolve(view, vs.resolution)
+                        except ValueError as e:
+                            self._error("[PeriodCharts] [[%s]] [[[%s]]]: cannot use resolution %s of "
+                                        "referencing series '%s' in view '%s': %s"
+                                        % (chart_id, ref_id, vs.resolution, s.series_id, view, e))
+                            continue
+                        log.info("[PeriodCharts] [[%s]] [[[%s]]]: view '%s' uses resolution %s of "
+                                 "referencing series '%s'", chart_id, ref_id, view, vs.resolution, s.series_id)
+                        new_rv.needed = rv.needed
+                        ref.views[view] = rv = new_rv
+                    forced.setdefault((ref_id, view), s.series_id)
+                    if vs.show and not rv.show:
+                        rv.needed = True
 
     def _resolve_series(self, chart_id, series_id, section):
         options = {k: v for k, v in section.items() if not isinstance(v, dict)}
@@ -196,7 +236,14 @@ class PeriodChartsConfig(object):
             raise ConfigError("data_binding and data_type must not contain '/'")
         explicit_statistics = self._resolve_explicit_statistics(section)
         views = self._resolve_series_views(data_type, binding, plot_type, section, explicit_statistics)
-        return SeriesConfig(chart_id, series_id, options, views)
+
+
+        def resolve(view, resolution):
+            view_section = section.get(view)
+            return self._resolve_view(view, data_type, binding, plot_type, section,
+                                      view_section if isinstance(view_section, dict) else {},
+                                      explicit_statistics, resolution)
+        return SeriesConfig(chart_id, series_id, options, views, resolve)
 
     @staticmethod
     def _resolve_explicit_statistics(section):
@@ -218,10 +265,13 @@ class PeriodChartsConfig(object):
                                              view_section, explicit_statistics)
         return views
 
-    def _resolve_view(self, view, data_type, binding, plot_type, section, view_section, explicit_statistics):
+    def _resolve_view(self, view, data_type, binding, plot_type, section, view_section, explicit_statistics,
+                      forced_resolution=None):
         # 6.1 priority: per-view > series > view default (> native fallback for day, part of defaults)
         resolution = view_section.get('aggregateInterval', section.get('aggregateInterval'))
-        if resolution is None:
+        if forced_resolution is not None:
+            resolution = forced_resolution
+        elif resolution is None:
             kind = 'bar' if plot_type == 'bar' else 'line'
             resolution = self.view_resolutions[view][kind]
         else:
@@ -264,7 +314,7 @@ class PeriodChartsConfig(object):
         for chart in self.charts:
             for s in chart.series:
                 vs = s.views[view]
-                if not vs.show:
+                if not (vs.show or vs.needed):
                     continue
                 series.setdefault(vs.key, vs)
                 obs = observations.setdefault(vs.obs_key, {'data_binding': vs.binding,
@@ -294,7 +344,7 @@ class PeriodChartsConfig(object):
         for view in PERIODS:
             series, observations = self.view_plan(view)
             views[view] = {'series': sorted(series), 'observations':
-                           {k: sorted(v['statistics']) for k, v in sorted(observations.items())}}
+                {k: sorted(v['statistics']) for k, v in sorted(observations.items())}}
         return {'views': views, 'show_daynight': self.show_daynight,
                 'transition_angle': self.transition_angle, 'gap_threshold': self.gap_threshold}
 
@@ -317,7 +367,7 @@ def locale_date_pattern(strftime=None):
     text = fmt_date('%x')
     names = [(fmt_date('%' + t), t) for t in ('B', 'A', 'b', 'a')]
     for value, token in sorted(names, key=lambda n: -len(n[0])) + [('2033', 'Y'), ('33', 'y'), ('11', 'm'),
-                                                                  ('22', 'd')]:
+                                                                   ('22', 'd')]:
         if value:
             text = text.replace(value, '\0' + token)
     return text.replace('%', '%%').replace('\0', '%')

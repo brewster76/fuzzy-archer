@@ -134,7 +134,7 @@ def test_locale_date_pattern():
     assert locale_date_pattern(lambda f: {'%x': '11/22/33'}.get(f, '')) == '%m/%d/%y'
     assert locale_date_pattern(lambda f: {'%x': '2033-11-22'}.get(f, '')) == '%Y-%m-%d'
     assert locale_date_pattern(lambda f: {'%x': '22 November 2033 (100%)', '%B': 'November'}.get(f, '')) \
-        == '%d %B %Y (100%%)'
+           == '%d %B %Y (100%%)'
     assert '%' in locale_date_pattern()  # active locale of the test process
 
 
@@ -184,3 +184,27 @@ def test_frontend_charts_and_config():
     assert cfg['gap_threshold'] == 1
     import json
     json.dumps(charts), json.dumps(cfg)
+
+
+def test_data_references_share_the_grid_and_are_generated_when_hidden():
+    section = {
+        'period_chart_items': ['lightning'],
+        'lightning': {
+            'lightning_distance': {'plotType': 'scatter', 'dataReferences': 'lightning_strike_count',
+                                   'aggregateType': 'avg', 'week': {'aggregateInterval': 'PT1H'}},
+            'lightning_strike_count': {'plotType': 'bar', 'aggregateType': 'sum',
+                                       'aggregateInterval': 'P1D', 'month': {'show': 'false'}},
+            'other': {'dataReferences': 'unknown'},
+        },
+    }
+    c = PeriodChartsConfig(section, 'wx_binding')
+    count = c.charts[0].series[1].views
+    assert count['day'].key == 'wx_binding/lightning_strike_count/none/native'
+    assert count['week'].key == 'wx_binding/lightning_strike_count/sum/PT1H'
+    assert count['month'].key == 'wx_binding/lightning_strike_count/sum/PT2H'
+    assert count['month'].statistics == ['sum', 'max']
+    assert not count['month'].show and count['month'].needed
+    assert count['year'].key == 'wx_binding/lightning_strike_count/sum/P1D'
+    month_series, _ = c.view_plan('month')
+    assert 'wx_binding/lightning_strike_count/sum/PT2H' in month_series
+    assert not c.errors
