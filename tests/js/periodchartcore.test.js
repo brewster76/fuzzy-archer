@@ -167,6 +167,34 @@ test("extreme tooltip escapes labels and needs a timestamp", () => {
     assert.strictEqual(cc.extremeTooltip(series, "min", env), "");
 });
 
+test("showEmpty applies only to periods ending after showEmptyStartDate", () => {
+    const dayStartEnv = Object.assign({}, env, {dayStartMs: (text) => text === "1970-01-01" ? 0 : (text === "bad" ? NaN : 5000000)});
+    const data = file();    // period_span 1000..4600 s
+    assert.strictEqual(cc.showEmpty({}, data, dayStartEnv), false);
+    assert.strictEqual(cc.showEmpty({showEmpty: "false", showEmptyStartDate: "1970-01-01"}, data, dayStartEnv), false);
+    assert.strictEqual(cc.showEmpty({showEmpty: "true"}, data, dayStartEnv), true);
+    assert.strictEqual(cc.showEmpty({showEmpty: "true", showEmptyStartDate: "1970-01-01"}, data, dayStartEnv), true);
+    assert.strictEqual(cc.showEmpty({showEmpty: "true", showEmptyStartDate: "2026-01-01"}, data, dayStartEnv), false);
+    assert.strictEqual(cc.showEmpty({showEmpty: "true", showEmptyStartDate: "bad"}, data, dayStartEnv), true);
+    assert.strictEqual(cc.showEmpty({showEmpty: "true", showEmptyStartDate: "2026-01-01"}, data, env), true);
+});
+
+test("per-view plot_type overrides the series plotType", () => {
+    const series = Object.assign({}, chartConfig.temp.series.outTemp, {views: {
+        day: Object.assign(view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C"),
+            {plot_type: "bar"})}});
+    const [asBar] = cc.prepareSeries({series: {outTemp: series}}, file(), "day", env);
+    assert.strictEqual(asBar.plotType, "bar");
+    const drawn = cc.buildOption({view: "day", data: file(), chartConfig: {series: {outTemp: series}}, env: env})
+        .option.series.find((s) => s.id === "outTemp");
+    assert.strictEqual(drawn.type, "custom");
+    const [rain] = cc.prepareSeries(chartConfig.rain, file(), "day", env);
+    assert.strictEqual(rain.plotType, "bar");
+    const lineRain = {series: {rain: Object.assign({}, chartConfig.rain.series.rain, {views: {
+        day: Object.assign({}, chartConfig.rain.series.rain.views.day, {plot_type: "line"})}})}};
+    assert.strictEqual(cc.prepareSeries(lineRain, file(), "day", env)[0].plotType, "line");
+});
+
 test("bars span start..end, are clipped and provisional bars are lighter", () => {
     const [rain] = cc.prepareSeries(chartConfig.rain, file(), "day", env);
     const render = cc.barRenderer(rain, env);

@@ -8,6 +8,7 @@
  *   unitLabel(targetUnit) -> string | [singular, plural], targetUnit(group) -> unit,
  *   convert(value, fromUnit, toUnit) -> number, decode(text) -> text, text(key) -> string,
  *   formatInterval(startMs, endMs, resolution) -> string, formatDateTime(ms) -> string, axisLabel(valueMs) -> string,
+ *   dayStartMs("YYYY-MM-DD") -> ms of the day start in station time (NaN if invalid),
  *   clipRect(rect, coordSys) -> rect | undefined
  * }
  */
@@ -183,7 +184,7 @@
                     points.push({start: p[0] * 1000, end: p[1] * 1000, value: value, provisional: p[3] === 1});
                 }
             }
-            let plotType = options.plotType || "line";
+            let plotType = viewConfig.plot_type || options.plotType || "line";
             let ownReferences = asList(options.dataReferences).filter(function (ref) { return ref !== seriesId; });
             let baseLabel = env.decode(options.label || seriesId);
             let label = baseLabel;
@@ -272,6 +273,26 @@
             point[1] = value;
             return point;
         });
+    }
+
+    /**
+     * Chart option showEmpty: keep the chart visible without data. With showEmptyStartDate (YYYY-MM-DD,
+     * station time, parsed by env.dayStartMs) only for periods ending after the start of that day.
+     */
+    function showEmpty(chartConfig, data, env) {
+        if (!chartConfig || !boolOption(chartConfig.showEmpty, false)) {
+            return false;
+        }
+        let startDate = chartConfig.showEmptyStartDate;
+        if (startDate === undefined || startDate === null || String(startDate).trim() === "") {
+            return true;
+        }
+        let startMs = env && env.dayStartMs ? env.dayStartMs(String(startDate).trim()) : NaN;
+        let span = data ? (data.period_span || data.axis) : undefined;
+        if (!Number.isFinite(startMs) || !span) {
+            return true;
+        }
+        return span.end * 1000 > startMs;
     }
 
     function hasData(prepared) {
@@ -759,6 +780,7 @@
         convertStats: convertStats,
         prepareSeries: prepareSeries,
         hasData: hasData,
+        showEmpty: showEmpty,
         lineData: lineData,
         scatterData: scatterData,
         barRenderer: barRenderer,

@@ -5,6 +5,7 @@
 Works on plain dicts (configobj sections are dicts). See docs/historic-data-contract.md, section 6.
 """
 
+import datetime
 import logging
 import math
 
@@ -78,8 +79,9 @@ def series_key(binding, data_type, aggregate_type, resolution):
 class ViewSeries(object):
     """A series as computed for one view (day/week/month/year)."""
 
-    def __init__(self, binding, data_type, aggregate_type, resolution, statistics, show=True):
+    def __init__(self, binding, data_type, aggregate_type, resolution, statistics, show=True, plot_type='line'):
         self.binding = binding
+        self.plot_type = plot_type
         self.data_type = data_type
         self.aggregate_type = aggregate_type if resolution != NATIVE else None
         self.resolution = resolution
@@ -92,7 +94,8 @@ class ViewSeries(object):
     def to_dict(self):
         return {'key': self.key, 'observation': self.obs_key, 'data_binding': self.binding,
                 'data_type': self.data_type, 'aggregate_type': self.aggregate_type or 'none',
-                'resolution': self.resolution, 'statistics': list(self.statistics), 'show': self.show}
+                'resolution': self.resolution, 'statistics': list(self.statistics), 'show': self.show,
+                'plot_type': self.plot_type}
 
 
 class SeriesConfig(object):
@@ -177,6 +180,14 @@ class PeriodChartsConfig(object):
 
     def _resolve_chart(self, chart_id, chart_section):
         options = {k: v for k, v in chart_section.items() if not isinstance(v, dict)}
+        start_date = options.get('showEmptyStartDate')
+        if start_date is not None:
+            try:
+                options['showEmptyStartDate'] = datetime.date.fromisoformat(str(start_date).strip()).isoformat()
+            except ValueError:
+                self._error("[PeriodCharts] [[%s]]: showEmptyStartDate '%s' is not a date (YYYY-MM-DD), "
+                            "ignored" % (chart_id, start_date))
+                del options['showEmptyStartDate']
         series = []
         for series_id, series_section in chart_section.items():
             if not isinstance(series_section, dict):
@@ -229,9 +240,7 @@ class PeriodChartsConfig(object):
         options = {k: v for k, v in section.items() if not isinstance(v, dict)}
         binding = str(section.get('data_binding') or self.default_binding).strip()
         data_type = str(section.get('obs_type') or section.get('data_type') or series_id).strip()
-        plot_type = str(section.get('plotType') or 'line').strip()
-        if plot_type not in PLOT_TYPES:
-            raise ConfigError("unknown plotType '%s'" % plot_type)
+        plot_type = self._plot_type(section.get('plotType'), 'line')
         if '/' in binding or '/' in data_type:
             raise ConfigError("data_binding and data_type must not contain '/'")
         explicit_statistics = self._resolve_explicit_statistics(section)
@@ -244,6 +253,13 @@ class PeriodChartsConfig(object):
                                       view_section if isinstance(view_section, dict) else {},
                                       explicit_statistics, resolution)
         return SeriesConfig(chart_id, series_id, options, views, resolve)
+
+    @staticmethod
+    def _plot_type(value, default):
+        plot_type = str(value).strip() if value is not None else default
+        if plot_type not in PLOT_TYPES:
+            raise ConfigError("unknown plotType '%s'" % plot_type)
+        return plot_type
 
     @staticmethod
     def _resolve_explicit_statistics(section):
@@ -268,6 +284,7 @@ class PeriodChartsConfig(object):
     def _resolve_view(self, view, data_type, binding, plot_type, section, view_section, explicit_statistics,
                       forced_resolution=None):
         # 6.1 priority: per-view > series > view default (> native fallback for day, part of defaults)
+        plot_type = self._plot_type(view_section.get('plotType'), plot_type)
         resolution = view_section.get('aggregateInterval', section.get('aggregateInterval'))
         if forced_resolution is not None:
             resolution = forced_resolution
@@ -283,7 +300,7 @@ class PeriodChartsConfig(object):
         statistics = explicit_statistics if explicit_statistics is not None \
             else default_statistics(aggregate_type, effective_type)
         show = as_bool(view_section.get('show'), True)
-        return ViewSeries(binding, effective_type, aggregate_type, resolution, statistics, show)
+        return ViewSeries(binding, effective_type, aggregate_type, resolution, statistics, show, plot_type)
 
     def _resolve_aggregate(self, view, data_type, plot_type, resolution, aggregate_type):
         if resolution == NATIVE:

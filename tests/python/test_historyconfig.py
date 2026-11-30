@@ -208,3 +208,31 @@ def test_data_references_share_the_grid_and_are_generated_when_hidden():
     month_series, _ = c.view_plan('month')
     assert 'wx_binding/lightning_strike_count/sum/PT2H' in month_series
     assert not c.errors
+
+
+def test_per_view_plot_type():
+    section = {
+        'period_chart_items': ['temp', 'bad'],
+        'temp': {'outTemp': {'week': {'plotType': 'bar', 'aggregateType': 'max'},
+                             'month': {'plotType': 'scatter'}}},
+        'bad': {'outTemp': {'week': {'plotType': 'bar'}}, 'other': {'day': {'plotType': 'pie'}}},
+    }
+    c = PeriodChartsConfig(section, 'wx_binding')
+    views = c.charts[0].series[0].views
+    assert [views[v].plot_type for v in ('day', 'week', 'month', 'year')] == ['line', 'bar', 'scatter', 'line']
+    assert views['week'].key == 'wx_binding/outTemp/max/PT1H'     # bar default resolution of the view
+    assert views['month'].key == 'wx_binding/outTemp/avg/PT2H'    # line/scatter default
+    assert views['week'].to_dict()['plot_type'] == 'bar'
+    assert [ch.chart_id for ch in c.charts] == ['temp']
+    assert any('needs aggregateType' in e for e in c.errors)
+    assert any("unknown plotType 'pie'" in e for e in c.errors)
+
+
+def test_show_empty_start_date_is_validated():
+    section = {'period_chart_items': ['a', 'b'],
+               'a': {'showEmpty': 'true', 'showEmptyStartDate': ' 2024-03-01 ', 'outTemp': {}},
+               'b': {'showEmpty': 'true', 'showEmptyStartDate': '01.03.2024', 'outTemp': {}}}
+    c = PeriodChartsConfig(section, 'wx_binding')
+    assert c.charts[0].options['showEmptyStartDate'] == '2024-03-01'
+    assert 'showEmptyStartDate' not in c.charts[1].options
+    assert any('showEmptyStartDate' in e for e in c.errors)

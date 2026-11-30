@@ -401,6 +401,7 @@ New section; `[LiveCharts]` is untouched.
             bar = P1D
     [[outTemp]]                     # chart id
         showEmpty = true              # optional; default false, keep this chart visible with no plotted data
+        # showEmptyStartDate = 2024-03-01  # optional; showEmpty only for periods ending after this day
         [[[outTemp]]]               # series id (unique inside the chart)
             # data_binding = wx_binding   # default: WeeWX default binding
             # obs_type = outTemp           # WeeWX observation type; defaults to series id
@@ -415,7 +416,10 @@ New section; `[LiveCharts]` is untouched.
             lineColor = '#b44242'
             decimals = 1
             [[[[day]]]]                   # optional per-view override of
-                aggregateInterval = PT5M  # aggregateType / aggregateInterval
+                aggregateInterval = PT5M  # plotType / aggregateType / aggregateInterval
+            [[[[week]]]]
+                plotType = bar            # e.g. bars in the week chart only
+                aggregateType = max       # required for non-native bars
             [[[[year]]]]
                 show = false              # hide this series in the year chart only
 ```
@@ -440,13 +444,19 @@ worker may take a long time on a large archive and use hundreds of megabytes of 
 Display options (`seriesName`, `plotType`, `lineColor`, `lineWidth`, `decimals`, `yAxisIndex`,
 `yAxisMin`, `symbol`, `symbolSize`, `interval`, `minInterval`, `maxInterval`, `splitNumber`,
 `labelFontSize`, `showTooltipValueNone`, `dataReferences`, `showMaxMarkPoint`, `showMinMarkPoint`,
-`showAvgMarkLine`) have the same meaning as in `[LiveCharts]`. The per-view `show` option defaults
+`showAvgMarkLine`) have the same meaning as in `[LiveCharts]`. `plotType` may also be set per view
+(`[[[[day]]]] plotType = bar`); it overrides the series `plotType` in that view only and also
+selects that view's default resolution (`line` or `bar`) and the `aggregateType` requirement of bars
+(§6.1). The resolved type is exported per view as `plot_type`. The per-view `show` option defaults
 to `true`; set it to `false` to omit a series from that period's chart. Hidden series are also
 excluded from that view's generated data unless another visible series needs the same data.
 Period charts are hidden when none of their visible series has a non-null data point in the selected
 view. Set the chart-level `showEmpty = true` option to keep a chart visible even when it has no
 plotted data; it defaults to `false`. This option belongs directly under the chart section
-(`[[outTemp]]`), not under an individual series.
+(`[[outTemp]]`), not under an individual series. The optional chart-level `showEmptyStartDate`
+(`YYYY-MM-DD`, station time, e.g. the day a sensor was installed) limits `showEmpty` to periods
+ending after the start of that day; earlier periods without data stay hidden. An invalid date is
+logged and ignored.
 For aggregated views, the localized aggregation type is appended to the series label (for example,
 `Outside temperature (Max)`); translations come from `[Texts]` in the selected language file.
 `payload_key`, `convertFunction`
@@ -469,7 +479,8 @@ that is neither referenced nor references anything is drawn on its own.
 
 1. series per-view option (`[[[[week]]]] aggregateInterval` / `aggregateType`)
 2. series option (`aggregateInterval` / `aggregateType`)
-3. view default (`[[defaults]][[[<view>]]] line|bar`; `line_aggregate_type` for line/scatter)
+3. view default (`[[defaults]][[[<view>]]] line|bar`, chosen by the plot type of the view;
+   `line_aggregate_type` for line/scatter)
 4. documented fallback: `native` for the day view.
 
 * `aggregateInterval` accepts a resolution code or one of the equivalent seconds values
