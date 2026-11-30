@@ -30,7 +30,7 @@ from user import historywriter as hw
 from user.historybackfill import Backfill, Environment, JOB_FILE, WORKER_STATE_FILE, archive_range
 from user.historyconfig import PeriodChartsConfig
 
-log = logging.getLogger(__name__)
+log = logging.getLogger('user.historyregen')
 
 GENERATOR_CLASS = 'user.historydata.PeriodDataGenerator'
 GENERATOR_STATE_FILE = 'generator.json'
@@ -105,24 +105,37 @@ def _filter_series_tasks(worker, tasks, series):
 
 
 def _process_tasks(worker, tasks, result):
-    last_flush = worker.clock()
-    for period, start_date, span in tasks:
+    total = len(tasks)
+    started = last_flush = last_summary = worker.clock()
+    log.info("Regeneration: starting, %d periods planned", total)
+    for index, (period, start_date, span) in enumerate(tasks, 1):
         if worker.stop_requested:
+            log.info("Regeneration: stop requested after %d of %d periods", index - 1, total)
             break
         pid = hp.period_id(period, start_date)
         try:
             entry = worker.process(period, start_date, span, int(worker.clock()))
         except Exception as e:
-            log.exception("Regeneration of %s %s failed", period, pid)
+            log.exception("Regeneration of %s %s failed (%d/%d)", period, pid, index, total)
             result['failed'].append((period, pid, str(e)))
             continue
         worker.manifest.set(period, pid, entry)
         worker.retry.clear(period, pid)
         result['regenerated'].append((period, pid, entry['s']))
-        if worker.clock() - last_flush >= 10:
-            worker.manifest.flush(int(worker.clock()))
-            last_flush = worker.clock()
+        log.info("Regeneration: %s %s -> %s, revision %s (%d/%d)",
+                 period, pid, entry['s'], entry.get('rev', 'none'), index, total)
+        now = worker.clock()
+        if now - last_summary >= 30 and index < total:
+            remaining = (now - started) / index * (total - index)
+            log.info("Regeneration: %d of %d periods done (%.0f%%), about %.0f s remaining",
+                     index, total, 100.0 * index / total, remaining)
+            last_summary = now
+        if now - last_flush >= 10:
+            worker.manifest.flush(int(now))
+            last_flush = now
     worker.manifest.flush(int(worker.clock()))
+    log.info("Regeneration: finished, %d regenerated, %d failed, %.1f s",
+             len(result['regenerated']), len(result['failed']), worker.clock() - started)
 
 
 def _clear_generator_state(worker):
@@ -152,6 +165,14 @@ def regenerate(worker, periods, from_date=None, to_date=None, series=None, now=N
 
     if series:
         tasks = _filter_series_tasks(worker, tasks, series)
+
+    counts = {}
+    for period, _, _ in tasks:
+        counts[period] = counts.get(period, 0) + 1
+    log.info("Regeneration plan: %s%s; %d old week files %s",
+             ', '.join('%d %s' % (counts[p], p) for p in hp.PERIODS if p in counts) or 'nothing to do',
+             ' (series filter: %s)' % ', '.join(series) if series else '',
+             len(removed), 'to remove' if dry_run else 'removed')
 
     result = {'planned': [(p, hp.period_id(p, d)) for p, d, _ in tasks], 'removed_weeks': removed,
               'regenerated': [], 'failed': []}
@@ -312,9 +333,15 @@ def main(argv=None):
     from_date, to_date = date_range
 
     environment = Environment(args.config, 'weewx-historyregen')
+    # Progress also on the console, in addition to the weewx log.
+    console = logging.StreamHandler(sys.stdout)
+    console.setFormatter(logging.Formatter('%(asctime)s %(message)s', '%H:%M:%S'))
+    log.addHandler(console)
+    log.setLevel(logging.INFO)
     try:
         status, run_result = _run_environment(environment, args, periods, from_date, to_date)
     finally:
+        log.removeHandler(console)
         environment.close()
     if status != EXIT_OK:
         return status

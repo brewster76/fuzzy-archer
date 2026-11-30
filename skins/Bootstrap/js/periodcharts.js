@@ -97,6 +97,10 @@ const PeriodCharts = (function () {
             text: function (key) { return views.text(key); },
             formatInterval: formatInterval,
             formatDateTime: formatDateTime,
+            dayStartMs: function (text) {
+                let d = luxon.DateTime.fromISO(text, {zone: zone()});
+                return d.isValid ? d.startOf("day").toMillis() : NaN;
+            },
             axisLabel: axisLabel(view),
             clipRect: function (rect, coordSys) { return echarts.graphic.clipRectByRect(rect, coordSys); },
         };
@@ -262,7 +266,7 @@ const PeriodCharts = (function () {
                     env: env(view),
                     legendSelected: keepLegend,
                 });
-                let visible = chartCore.boolOption(chartConfig.showEmpty, false) || chartCore.hasData(built.series);
+                let visible = chartCore.showEmpty(chartConfig, event.data, env(view)) || chartCore.hasData(built.series);
                 chartElement.classList.toggle("d-none", !visible);
                 if (!visible) {
                     if (entry && !entry.chart.isDisposed()) {

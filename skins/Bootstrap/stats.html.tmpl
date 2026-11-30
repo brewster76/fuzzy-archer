@@ -20,6 +20,7 @@
                 #if 'data_binding' in $statsItem.keys()
                     #set $binding = $statsItem.data_binding
                 #end if
+                #if $getattr($alltime($data_binding=$binding), $obs_type).has_data
                 <thead class="table-light">
                 <tr>
                     <th class="statsHeader">$Labels.Generic[$obs_type]</th>
@@ -94,6 +95,7 @@
                     #end if
                 #end for
                 </tbody>
+                #end if
             #end for
             </table>
         </div>
