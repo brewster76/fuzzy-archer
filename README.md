@@ -35,15 +35,14 @@ Statistics: daily/weekly/monthly/yearly/alltime, highs/lows, ...
 
 Historic data in color coded html tables.
 
-Available in multiple languages. Help wanted! We need help with translations for:
+Available in multiple languages. Help wanted! We need native speakers to check on:
 
-- czech
+- catalan
 - spanish
-- finnish (there isn't even a language file stub yet)
+- finnish
 - french
 - greek
-- italian
-- korean (there isn't even a language file stub yet)
+- korean
 - dutch
 - thai
 
