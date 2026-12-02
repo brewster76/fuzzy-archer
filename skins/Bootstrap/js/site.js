@@ -1,17 +1,11 @@
 const AVG = "avg";
 const SUM = "sum";
-const CHART = "Chart";
-const CHARTS = "charts";
-const DAILY_HIGH_LOW_KEY = "daily_high_low";
-const DAILY_MAX = "dailyMax";
-const DAILY_MIN = "dailyMin";
 
 let weewxData;
 let weewxDataUrl = "weewxData.json?t=";
 let stationInfoDataUrl = "reportData.json?t=";
 let tsJsonUrl = "ts.json?t=";
 let gauges = {};
-let charts = {};
 let lastAsyncReloadTimestamp = Date.now();
 let lastGoodStamp = lastAsyncReloadTimestamp;
 let archiveIntervalSeconds;
@@ -131,9 +125,7 @@ fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
     if (typeof loadGauges === "function") {
         loadGauges();
     }
-    if (typeof loadCharts === "function") {
-        loadCharts();
-    }
+    loadLiveCharts();
 }).catch(err => {
     console.error("Loading weewxData.json failed:", err);
 });
@@ -162,12 +154,16 @@ function updateGaugesAndCharts(timestamp, jPayload) {
             setGaugeValue(gauge, value, timestamp);
         }
     }
-    for (let chartId of Object.keys(charts)) {
-        let chart = charts[chartId];
-        chart.chartId = chartId;
-        addValues(chart, jPayload, timestamp);
+    if (typeof LiveCharts !== "undefined") {
+        LiveCharts.addPayload(timestamp, jPayload);
     }
     updateWindRadar();
+}
+
+function loadLiveCharts() {
+    if (typeof LiveCharts !== "undefined") {
+        LiveCharts.load(weewxData);
+    }
 }
 
 function clearStaleLiveData() {
@@ -219,69 +215,6 @@ function updateGaugeValue(newValue, gauge) {
         option.series[0].data[0].value = newValue;
     }
     gauge.setOption(option);
-}
-
-function addValues(chart, jPayload, timestamp) {
-    let option = chart.getOption();
-    if (option === undefined || option === null) {
-        return;
-    }
-    for (let dataset of option.series) {
-        dataset.chartId = chart.chartId;
-        let value = convert(chart.weewxData[dataset.weewxColumn], getValue(jPayload, dataset.payloadKey));
-        addValueAndUpdateChart(chart, option, dataset, value, timestamp);
-    }
-}
-
-function addValueAndUpdateChart(chart, option, dataset, value, timestamp) {
-    if (!isNaN(value)) {
-        let aggregateType = SUM;
-        if (chart.weewxData[dataset.weewxColumn].aggregateType !== undefined) {
-            aggregateType = chart.weewxData[dataset.weewxColumn].aggregateType;
-        }
-        if (chart.weewxData[dataset.weewxColumn].aggregateInterval !== undefined) {
-            addAggregatedChartValue(dataset, value, timestamp, chart.weewxData[dataset.weewxColumn].aggregateInterval, aggregateType, chart.weewxData[dataset.weewxColumn].decimals);
-            timestamp = Date.now(); // Axis timestamps for aggregated series are not fitting for updating "last updated" in chart
-        } else {
-            addValue(dataset, value, timestamp);
-        }
-        if (dataset.markPoint !== undefined) {
-            updateMinMax(dataset, value, timestamp);
-        }
-        chart.setOption(option);
-
-        if (dataset.chartId !== undefined) {
-            let chartElem = document.getElementById(dataset.chartId + "_timestamp");
-            chartElem.innerHTML = formatDateTime(timestamp, stationTimezone);
-        }
-    }
-}
-
-function updateMinMax(dataset, value, timestamp) {
-    let markpointData = dataset.markPoint.data;
-    if (markpointData !== undefined && markpointData !== null && markpointData.length > 0) {
-        let lastMarkPoint = dataset.markPoint.data[dataset.markPoint.data.length - 1];
-        checkAndUpdateMarkpoint(dataset, lastMarkPoint, value, timestamp);
-        if (markpointData.length > 1) {
-            let nextMarkPoint = dataset.markPoint.data[dataset.markPoint.data.length - 2];
-            if (nextMarkPoint.name !== lastMarkPoint.name) {
-                checkAndUpdateMarkpoint(dataset, nextMarkPoint, value, timestamp);
-            }
-        }
-    }
-}
-
-function checkAndUpdateMarkpoint(dataset, markPoint, value, timestamp) {
-    if (markPoint.name === DAILY_MAX && value > markPoint.coord[1]) {
-        markPoint.coord[0] = timestamp;
-        markPoint.coord[1] = value;
-        markPoint.label.formatter = format(value, dataset.decimals);
-    }
-    if (markPoint.name === DAILY_MIN && value < markPoint.coord[1]) {
-        markPoint.coord[0] = timestamp;
-        markPoint.coord[1] = value;
-        markPoint.label.formatter = format(value, dataset.decimals);
-    }
 }
 
 function addValue(dataset, value, timestamp) {
@@ -346,11 +279,6 @@ function getAverageIntervalValue(currentIntervalData, value) {
         value += aValue;
     }
     return value / (currentIntervalData.values.length + 1);
-}
-
-function addAggregatedChartValue(dataset, value, timestamp, intervalSeconds, aggregateType) {
-    setAggregatedChartEntry(value, timestamp, intervalSeconds, dataset.data, aggregateType, dataset.decimals);
-    rotateData(dataset.data);
 }
 
 function setAggregatedChartEntry(value, timestamp, aggregateInterval, data, aggregateType, decimals) {
@@ -480,9 +408,7 @@ function asyncReloadWeewxData() {
     fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
         weewxData = serverData;
         loadGauges();
-        if (typeof loadCharts === 'function') {
-            loadCharts();
-        }
+        loadLiveCharts();
         appendLiveData();
         let date = new Date(lastGoodStamp);
         let lastUpdate = document.getElementById("lastUpdate");
@@ -521,17 +447,6 @@ function getValue(obj, path) {
         }
     }
     return value;
-}
-
-function getSeriesData(chartItem, seriesName) {
-    if (charts[chartItem + CHART] !== undefined) {
-        for (let series of charts[chartItem + CHART].getOption().series) {
-            if (series.weewxColumn !== undefined && series.weewxColumn === seriesName) {
-                return series.data;
-            }
-        }
-    }
-    return undefined;
 }
 
 function log_debug(message) {

@@ -2,7 +2,7 @@
 #    See the file LICENSE.txt for your rights.
 """Regenerate completed period files of the fuzzy-archer period views.
 
-Use after correcting archive data, changing [PeriodCharts] or the station's week_start, or to retry
+Use after correcting archive data, changing [Charts] or the station's week_start, or to retry
 periods in the manifest state 'error':
 
     python -m user.historyregen --period week
@@ -28,7 +28,7 @@ import time
 from user import historyperiods as hp
 from user import historywriter as hw
 from user.historybackfill import Backfill, Environment, JOB_FILE, WORKER_STATE_FILE, archive_range
-from user.historyconfig import PeriodChartsConfig
+from user.historyconfig import ChartsConfig, warn_legacy_sections
 
 log = logging.getLogger('user.historyregen')
 
@@ -201,9 +201,11 @@ def find_reports(config_dict, report=None):
             continue
         skin_dict = weewx.reportengine.build_skin_dict(config_dict, name)
         generators = weeutil.weeutil.option_as_list(skin_dict.get('Generators', {}).get('generator_list', []))
-        section = skin_dict.get('PeriodCharts')
+        section = skin_dict.get('Charts')
+        if GENERATOR_CLASS in generators:
+            warn_legacy_sections(skin_dict, name)
         if GENERATOR_CLASS in generators and section is not None:
-            if PeriodChartsConfig(section, skin_dict.get('data_binding', 'wx_binding')).generate:
+            if ChartsConfig(section, skin_dict.get('data_binding', 'wx_binding')).generate:
                 found.append((name, skin_dict))
     return found
 
@@ -244,7 +246,7 @@ def _select_report(config_dict, report):
         print(e, file=sys.stderr)
         return None
     if not reports:
-        print("No report with %s and [PeriodCharts] generate = true found" % GENERATOR_CLASS, file=sys.stderr)
+        print("No report with %s and [Charts] generate = true found" % GENERATOR_CLASS, file=sys.stderr)
         return None
     if len(reports) > 1:
         print("Several reports generate period data (%s), select one with --report"
@@ -259,7 +261,7 @@ def _build_worker(environment, skin_dict):
 
     config_dict = environment.config_dict
     default_binding = skin_dict.get('data_binding', 'wx_binding')
-    config = PeriodChartsConfig(skin_dict['PeriodCharts'], default_binding)
+    config = ChartsConfig(skin_dict['Charts'], default_binding)
     root = hw.data_root(os.path.join(config_dict['WEEWX_ROOT'], skin_dict['HTML_ROOT']))
     state_directory = hw.state_dir(config_dict, root, config.state_root)
     week_start = resolve_week_start(config_dict)

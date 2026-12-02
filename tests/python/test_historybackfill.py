@@ -9,10 +9,10 @@ import pytest
 from user import historyperiods as hp
 from user import historywriter as hw
 from user.historybackfill import Backfill, needs_run
-from user.historyconfig import PeriodChartsConfig
+from user.historyconfig import ChartsConfig
 
 BERLIN = hp.StationZone(zoneinfo.ZoneInfo('Europe/Berlin'), 'Europe/Berlin')
-SECTION = {'period_chart_items': ['outTemp'], 'outTemp': {'outTemp': {}}, 'backfill_pause': '0'}
+SECTION = {'chart_items': ['outTemp'], 'outTemp': {'outTemp': {}}, 'backfill_pause': '0'}
 SCHEMA_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'docs', 'schemas')
 
 
@@ -56,7 +56,7 @@ class Clock(object):
 
 
 def make(tmp_path, db, now, build=None, week_start=6, section=SECTION):
-    config = PeriodChartsConfig(section, 'wx_binding')
+    config = ChartsConfig(section, 'wx_binding')
     root = str(tmp_path / 'historic_data')
     state = str(tmp_path / 'state')
     return Backfill(root, state, config, BERLIN, week_start, lambda b: db, 'wx_binding',
@@ -231,11 +231,11 @@ def test_config_hash_survives_job_serialisation():
     pytest.importorskip('weewx')
     from user.historybackfill import plain
     from user.historydata import config_hash
-    skin = configobj.ConfigObj({'PeriodCharts': {'refresh': {'day': '0', 'week': '3600'},
-                                                 'period_chart_items': ['outTemp', 'rain'],
+    skin = configobj.ConfigObj({'Charts': {'refresh': {'day': '0', 'week': '3600'},
+                                                 'chart_items': ['outTemp', 'rain'],
                                                  'outTemp': {'outTemp': {'aggregate_type': 'avg'}},
                                                  'rain': {'rain': {'aggregate_type': 'sum'}}}})
-    restored = json.loads(json.dumps(plain(skin['PeriodCharts'])))
-    a = config_hash(PeriodChartsConfig(skin['PeriodCharts'], 'wx_binding'), 6, BERLIN)
-    b = config_hash(PeriodChartsConfig(restored, 'wx_binding'), 6, BERLIN)
+    restored = json.loads(json.dumps(plain(skin['Charts'])))
+    a = config_hash(ChartsConfig(skin['Charts'], 'wx_binding'), 6, BERLIN)
+    b = config_hash(ChartsConfig(restored, 'wx_binding'), 6, BERLIN)
     assert a == b

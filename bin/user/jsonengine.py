@@ -21,10 +21,8 @@ Directions for use:
 #
 TODO: example
 """
-import sys
 import logging
 import json
-import configobj
 import os.path
 import zoneinfo
 
@@ -36,11 +34,9 @@ try:
 except ImportError:
     from weeutil.config import accumulateLeaves
 from weeutil.config import merge_config
-from weewx.units import convert
 from weeutil.weeutil import to_bool
 from weeutil.weeutil import TimeSpan
-from datetime import datetime, time, timedelta
-from user.sunevents import compute_sun_events
+from datetime import datetime, timedelta
 
 try:
     from tzlocal import get_localzone_name
@@ -80,7 +76,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
     def setup(self):
         self.json_dict = self.skin_dict['JSONGenerator']
         self.gauge_dict = self.skin_dict['LiveGauges']
-        self.chart_dict = self.skin_dict['LiveCharts']
         self.units_dict = self.skin_dict['Units']
         try:
             merge_config(self.units_dict, self.config_dict['StdReport']['Defaults']['Units'])
@@ -108,18 +103,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         self.record_dict_vtd = None
         batch_records = db_manager.genBatchRecords(self.lastGoodStamp - 1, self.lastGoodStamp)
 
-        self.transition_angle = 8
-        try:
-            self.transition_angle = int(self.chart_dict['transition_angle'])
-        except KeyError:
-            log.debug('Using default transition_angle %s' % self.transition_angle)
-
-        self.show_daynight = True
-        try:
-            self.show_daynight = to_bool(self.chart_dict['show_daynight'])
-        except KeyError:
-            log.debug('show_daynight is on')
-
         try:
             for rec in batch_records:
                 if self.record_dict_vtd is None:
@@ -145,33 +128,18 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         self.frontend_data['config']['station_timezone'] = self.get_station_timezone()
 
         self.frontend_data['gauges'] = self.gauge_dict
-        self.frontend_data['charts'] = self.chart_dict
         self.frontend_data['source_unit_system'] = {'type': source_unit_system}
         for unit_system_item in unit_systems[source_unit_system].items():
             self.frontend_data['source_unit_system'][unit_system_item[0]] = unit_system_item[1]
         self.frontend_data['units'] = self.units_dict
         self.frontend_data['labels'] = self.labels_dict
-        self.add_period_data()
         live_options = accumulateLeaves(self.json_dict)
         duration = int(live_options.get('timespan'))
-        first_value_timestamp = self.lastGoodStamp - duration * 60 * 60
-        last_value_timestamp = self.lastGoodStamp
-        self.first_timestamp = first_value_timestamp
-
-        for chart in self.chart_dict.sections:
-            if chart not in self.chart_dict["live_chart_items"]:
-                continue
-            for category in self.chart_dict[chart].sections:
-                category_config = self.frontend_data['charts'][chart][category]
-                ret, category_history, daily_highlow_values = self.gen_history_data(category, category_config, self.chart_dict[chart][category].get('data_binding'))
-                category_config['target_unit'] = self.get_target_unit(category)
-                category_config['obs_group'] = self.get_obs_group(category)
-
-                if ret is not None:
-                    ngen += 1
-                    log.debug("Adding %s to frontend_data." % category)
-                    self.frontend_data[category] = category_history
-                    self.frontend_data[category + "_daily_high_low"] = daily_highlow_values
+        self.first_timestamp = self.lastGoodStamp - duration * 60 * 60
+        config = self.charts_config()
+        if config is not None:
+            self.add_period_data(config)
+            ngen += self.add_live_data(config)
         gauge_data_items = live_gauge_data_items(self.gauge_dict)
         for gauge in self.gauge_dict.sections:
             if gauge == 'wind_radar':
@@ -179,7 +147,7 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
             if gauge not in gauge_data_items:
                 continue
             gauge_config = self.frontend_data['gauges'][gauge]
-            ret, gauge_history, _ = self.gen_history_data(gauge, gauge_config, self.gauge_dict[gauge].get('data_binding'))
+            ret, gauge_history = self.gen_history_data(gauge, gauge_config, self.gauge_dict[gauge].get('data_binding'))
             gauge_config['target_unit'] = self.get_target_unit(gauge)
             gauge_config['obs_group'] = self.get_obs_group(gauge)
 
@@ -187,10 +155,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
                 ngen += 1
                 log.debug("Adding %s to frontend_data." % gauge)
                 self.frontend_data[gauge] = gauge_history
-
-        altitude_m = convert(self.stn_info.altitude_vt, 'meter')[0]
-        events = self.get_day_night_events(first_value_timestamp, last_value_timestamp, self.stn_info.longitude_f, self.stn_info.latitude_f, altitude_m)
-        self.frontend_data['day_night_events'] = events
 
         # Write JSON self.frontend_data output if a filename is specified
         data_filename = 'weewxData.json'
@@ -207,16 +171,25 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         log.info("JSONGenerator: Generated %d data items for %s in %.2f seconds" %
                  (ngen, self.skin_dict['REPORT_NAME'], finish_time - start_time))
 
-    def add_period_data(self):
-        """Additive keys for the Day/Week/Month/Year views (docs/historic-data-contract.md, section 8).
-        Never affects the Live data: errors are logged and the keys omitted."""
-        section = self.skin_dict.get('PeriodCharts')
+    def charts_config(self):
+        """Resolved [Charts] section (shared by the Live and the period views), None if absent or broken."""
+        from user.historyconfig import ChartsConfig, warn_legacy_sections
+        warn_legacy_sections(self.skin_dict, self.skin_dict.get('REPORT_NAME'))
+        section = self.skin_dict.get('Charts')
         if not section:
-            return
+            return None
         try:
-            from user.historyconfig import PeriodChartsConfig, frontend_charts, frontend_config, period_titles
+            return ChartsConfig(section, self.skin_dict.get('data_binding', 'wx_binding'))
+        except Exception:
+            log.exception("JSONGenerator: could not read [Charts]")
+            return None
+
+    def add_period_data(self, config):
+        """Chart definitions and view settings (docs/historic-data-contract.md, section 8).
+        Errors are logged and the keys omitted; the gauges are not affected."""
+        try:
+            from user.historyconfig import frontend_charts, frontend_config, period_titles
             from user.historydata import resolve_week_start
-            config = PeriodChartsConfig(section, self.skin_dict.get('data_binding', 'wx_binding'))
             groups = self.units_dict.get('Groups', {})
             self.frontend_data['period_charts'] = frontend_charts(
                 config, lambda data_type: weewx.units.obs_group_dict.get(data_type, ''),
@@ -226,9 +199,36 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
                 self.config_dict['StdArchive']['archive_interval'])
             self.frontend_data['period_titles'] = period_titles(self.units_dict.get('TimeFormats', {}))
         except Exception:
-            log.exception("JSONGenerator: could not add period view configuration")
+            log.exception("JSONGenerator: could not add chart configuration")
             for key in ('period_charts', 'period_config', 'period_titles'):
                 self.frontend_data.pop(key, None)
+
+    def add_live_data(self, config):
+        """'live' (docs/historic-data-contract.md, section 8.1): native archive records of the rolling
+        window (database units) plus daily extremes; aggregation happens in the browser.
+        Returns the number of observations added."""
+        try:
+            from user.historyaggregate import SunEventProvider, station_location
+            from user.historyperiods import StationZone
+            start, end = self.first_timestamp, self.lastGoodStamp
+            zone = StationZone.detect()
+            observations = {}
+            for obs_key, spec in config.live_observations().items():
+                observation = live_observation(self.db_binder, spec, zone, start, end)
+                if observation is not None:
+                    observations[obs_key] = observation
+            sun_events = SunEventProvider(self.config_dict, self.skin_dict, config.show_daynight,
+                                          config.transition_angle,
+                                          station_location(self.config_dict, self.stn_info))
+            self.frontend_data['live'] = {
+                'axis': {'start': start, 'end': end}, 'generated': end, 'observations': observations,
+                # beyond 'end': MQTT keeps extending the window until the next report run
+                'sun_events': sun_events(start, end + LIVE_SUN_EVENT_MARGIN)}
+            return len(observations)
+        except Exception:
+            log.exception("JSONGenerator: could not add Live chart data")
+            self.frontend_data.pop('live', None)
+            return 0
 
     def get_target_unit(self, column_name):
         try:
@@ -245,48 +245,35 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
             return ""
 
     def gen_history_data(self, obs_name, item_config, binding_name):
-
+        """Gauge history: [[end_ms, value in display units], ...]."""
         column_name = item_config.get('data_type', obs_name)
         log.debug("Generating history for obs_name %s and column_name %s with binding %s" % (obs_name, column_name, binding_name))
 
         if obs_name in self.frontend_data:
             log.debug("Data for observation %s has already been collected." % obs_name)
-            return None, None, None
-        else:
-            try:
-                if binding_name:
-                    db_manager = self.db_binder.get_manager(binding_name)
-                else:
-                    db_manager = self.db_binder.get_manager()
-            except Exception:
-                if binding_name:
-                    log.exception("Could not get db_manager for binding %s", binding_name)
-                else:
-                    log.exception("Could not get db_manager for default binding")
-                return 0, None, None
+            return None, None
+        try:
+            if binding_name:
+                db_manager = self.db_binder.get_manager(binding_name)
+            else:
+                db_manager = self.db_binder.get_manager()
+        except Exception:
+            if binding_name:
+                log.exception("Could not get db_manager for binding %s", binding_name)
+            else:
+                log.exception("Could not get db_manager for default binding")
+            return 0, None
 
-        # Find display unit of measure
         target_unit = self.get_target_unit(column_name)
-
-        aggregate_types = []
-        if item_config.get('showMaxMarkPoint', 'false') == 'true':
-            aggregate_types.append("max")
-        if item_config.get('showMinMarkPoint', 'false') == 'true':
-            aggregate_types.append("min")
-
         timespan = TimeSpan(self.first_timestamp, self.lastGoodStamp)
         try:
             series = weewx.xtypes.get_series(column_name, timespan, db_manager)
-            daily_highlow_values = []
-            for aggregate_type in aggregate_types:
-                daily_highlow_values.append(self.get_daily_highlow_values(column_name, aggregate_type, self.first_timestamp, self.lastGoodStamp, db_manager))
         except (weewx.UnknownType, weewx.UnknownAggregation) as e:
             log.warning("JSONGenerator: '%s' is not in the database, sending no data for it (%s: %s)"
                         % (column_name, type(e).__name__, e))
-            return 1, [], []
-        combined_series, processed_highlow_values = self.combine_series(series, daily_highlow_values, item_config, target_unit)
+            return 1, []
         log.debug("Returning data series for '%s'" % column_name)
-        return 1, combined_series, processed_highlow_values
+        return 1, self.combine_series(series, item_config, target_unit)
 
     def write_json(self, data_filename):
 
@@ -309,63 +296,15 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
                 fp.write('{"lastGoodStamp":"' + str(self.lastGoodStamp) + '"}')
 
 
-    def get_day_night_events(self, start, end, lon, lat, altitude_m):
-        if not self.show_daynight:
-            return []
-
-        sqlite_root = self.config_dict.get('DatabaseTypes',configobj.ConfigObj()).get('SQLite',configobj.ConfigObj()).get('SQLITE_ROOT','.')
-        path = os.path.join(
-            self.config_dict.get('WEEWX_ROOT','.'),
-            sqlite_root,
-            'skyfield'
-        )
-
-        events = compute_sun_events(start, end, lon, lat, int(altitude_m), path,
-                                    self.skin_dict['Skyfield']['ephemeris'], self.transition_angle)
-        if events is None:
-            return []
-        
-        for event in events:
-            event[0] = event[0] * 1000
-            angle = event[1]
-            darkening_extent = abs(((event[1] - self.transition_angle) / 2) / self.transition_angle)
-            if angle >= self.transition_angle:
-                darkening_extent = 0
-            if angle <= -self.transition_angle:
-                darkening_extent = 1
-            event[1] = darkening_extent
-        return events
-
-    def combine_series(self, series, daily_highlow_values, item_config, target_unit):
-
+    def combine_series(self, series, item_config, target_unit):
         decimals = int(item_config.get('decimals', '3'))
         combined_series = []
-        processed_highlow_values = []
-        for index, interval_start_time in enumerate(series[0][0]):
-            interval_end_time = series[1][0][index]
+        for index, interval_end_time in enumerate(series[1][0]):
             value = series[2][0][index]
             if value is not None:
                 value = self.convert_value(value, decimals, series[2].unit, series[2].group, target_unit)
-            self._append_interval_highlow_values(
-                daily_highlow_values, interval_start_time, interval_end_time, decimals,
-                series[2].unit, series[2].group, target_unit, combined_series, processed_highlow_values)
             combined_series.append([interval_end_time * 1000, value])
-        return combined_series, processed_highlow_values
-
-    def _append_interval_highlow_values(self, daily_highlow_values, interval_start_time, interval_end_time,
-                                        decimals, source_unit, source_group, target_unit,
-                                        combined_series, processed_highlow_values):
-        for highlow_values in daily_highlow_values:
-            for highlow_value in highlow_values:
-                highlow_time = highlow_value[0]
-                if highlow_time is None or highlow_time <= interval_start_time or highlow_time > interval_end_time:
-                    continue
-                processed_value = [
-                    highlow_time * 1000,
-                    self.convert_value(highlow_value[1], decimals, source_unit, source_group, target_unit)]
-                combined_series.append(processed_value)
-                processed_value.append(highlow_value[2])
-                processed_highlow_values.append(processed_value)
+        return combined_series
 
     def convert_value(self, value, decimals, source_unit, source_group, target_unit):
         if target_unit != "":
@@ -374,20 +313,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
 
         return round(float(value), decimals + 1)
 
-    def get_daily_highlow_values(self, obs_type, aggregate_type, start_time, end_time, db_manager):
-        value_list = []
-        start_of_day = datetime.combine(datetime.fromtimestamp(start_time), time.min)
-        while start_of_day.timestamp() < end_time:
-            start_of_next_day = start_of_day + timedelta(days=1)
-            timespan = TimeSpan(start_of_day.timestamp(), start_of_next_day.timestamp())
-            highlow_value = weewx.xtypes.get_aggregate(obs_type, timespan, aggregate_type, db_manager)[0]
-            highlow_time = weewx.xtypes.get_aggregate(obs_type, timespan, aggregate_type + "time", db_manager)[0]
-            value_list.append([highlow_time, highlow_value, aggregate_type])
-
-            start_of_day = start_of_next_day
-
-        return value_list
-    
     def get_station_timezone(self):
         station_timezone = None
         if get_localzone_name is not None:
@@ -404,6 +329,49 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
             station_timezone = utc_offset_string(datetime.now().astimezone().utcoffset().total_seconds())
         
         return station_timezone
+
+
+LIVE_SUN_EVENT_MARGIN = 6 * 3600
+
+
+def live_observation(db_binder, spec, zone, start, end):
+    """One entry of weewxData.live.observations: native points [[start, end, value], ...] in database
+    units and, if requested, the min/max of every local calendar day touching (start, end]."""
+    from user.historyaggregate import native_series, standard_unit, _statistic_value
+    data_type = spec['data_type']
+    try:
+        manager = db_binder.get_manager(spec['data_binding'])
+    except Exception:
+        log.exception("JSONGenerator: could not get db_manager for binding %s", spec['data_binding'])
+        return None
+    try:
+        points, unit, group = native_series(manager, data_type, start, end)
+    except (weewx.UnknownType, weewx.UnknownAggregation) as e:
+        log.warning("JSONGenerator: '%s' is not in the database, sending no Live data for it (%s: %s)"
+                    % (data_type, type(e).__name__, e))
+        points = []
+        unit, group = standard_unit(manager, data_type)
+    extremes = []
+    if spec.get('extremes') and points:
+        day = zone.local(start).date()
+        while True:
+            day_start = zone.day_start(day)
+            if day_start >= end:
+                break
+            day_end = zone.day_start(day + timedelta(days=1))
+            entry = {'start': day_start, 'end': day_end}
+            span = TimeSpan(day_start, day_end)
+            for name in ('min', 'max'):
+                entry[name] = None
+                if name in spec['extremes']:
+                    try:
+                        entry[name] = _statistic_value(manager, data_type, name, span, span)[1]
+                    except (weewx.UnknownType, weewx.UnknownAggregation):
+                        pass
+            extremes.append(entry)
+            day += timedelta(days=1)
+    return {'data_binding': spec['data_binding'], 'data_type': data_type, 'unit': unit, 'group': group,
+            'points': points, 'extreme_types': list(spec.get('extremes') or []), 'extremes': extremes}
 
 
 def utc_offset_string(offset_seconds):

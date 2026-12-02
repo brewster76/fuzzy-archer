@@ -1,7 +1,7 @@
 /*
  * Period charts controller: renders the period file emitted by PeriodData into one ECharts instance
- * per [PeriodCharts] chart (containers "period_<chartId>Chart" created by periods.js).
- * Option building lives in periodchartcore.js.
+ * per [Charts] chart (containers "period_<chartId>Chart" created by periods.js).
+ * Option building lives in periodchartcore.js; env() is shared with the Live view (livecharts.js).
  */
 const PeriodCharts = (function () {
     "use strict";
@@ -14,7 +14,11 @@ const PeriodCharts = (function () {
     let warnedConversions = {};
 
     function zone() {
-        return views.ctx.zone;
+        if (views.ctx.zone) {
+            return views.ctx.zone;
+        }
+        let config = typeof weewxData !== "undefined" && weewxData ? weewxData.config : undefined;
+        return periodCore.zoneName(config ? config.station_timezone : undefined);
     }
 
     function locale() {
@@ -254,6 +258,16 @@ const PeriodCharts = (function () {
             if (chartElement === null) {
                 continue;
             }
+            if (!chartCore.chartShown(chartConfig, view)) {
+                chartElement.classList.add("d-none");
+                let hidden = instances[chartId];
+                if (hidden && !hidden.chart.isDisposed()) {
+                    hidden.chart.clear();
+                    hidden.data = null;
+                    hidden.visible = false;
+                }
+                continue;
+            }
             let entry = instances[chartId];
             try {
                 let keepLegend = entry && !entry.chart.isDisposed()
@@ -356,6 +370,8 @@ const PeriodCharts = (function () {
 
     return {
         instances: instances,
+        env: env,
+        zone: zone,
         resize: resize,
         lastEvent: function () { return lastEvent; },
     };

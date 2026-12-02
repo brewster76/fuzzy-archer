@@ -22,7 +22,7 @@ import time
 
 from user import historyperiods as hp
 from user import historywriter as hw
-from user.historyconfig import PeriodChartsConfig
+from user.historyconfig import ChartsConfig
 
 log = logging.getLogger('user.historybackfill')
 
@@ -358,7 +358,7 @@ class Environment(object):
 
 def backfill_from_job(job, environment, lock):
     from user.historyaggregate import SunEventProvider
-    config = PeriodChartsConfig(job['period_charts'], job['default_binding'])
+    config = ChartsConfig(job['period_charts'], job['default_binding'])
     week_start = int(job['week_start'])
     zone = hp.StationZone.detect()
     sun_events = SunEventProvider(environment.config_dict, job.get('skin', {}), config.show_daynight,

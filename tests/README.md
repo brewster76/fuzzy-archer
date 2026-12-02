@@ -21,10 +21,11 @@ node --test tests/js
 
 The browser UI is accepted manually. After installing the skin and running at least one report cycle:
 
-Live (must be unchanged):
-- [ ] Live gauges and charts render and update via MQTT as before.
-- [ ] Live day/night background and chart tooltips behave as before.
-- [ ] `weewxData.json` still contains all previous Live keys (new keys `period_charts`, `period_config`, `period_titles` are additive).
+Live:
+- [ ] Live gauges render and update via MQTT as before.
+- [ ] Live charts (rendered via `periodchartcore.js`): day/night background, tooltips, one min/max pair per day, MQTT values extend the window and update today's min/max.
+- [ ] `weewxData.json` contains `live`, `period_charts`, `period_config`, `period_titles`; gauge data is unchanged.
+- [ ] A leftover `[LiveCharts]` section logs a warning and is ignored.
 - [ ] Switching Live → Day/Week/Month/Year → Live restores the Live view without reload errors.
 - [ ] No errors in the browser console.
 
@@ -32,7 +33,7 @@ Period views:
 - [ ] Day/Week/Month/Year buttons and `#day`, `#week`, `#month`, `#year` deep links open the right view.
 - [ ] Rolling view, Back/Forward navigation and the period picker work; unavailable periods are disabled.
 - [ ] Charts show gaps for missing data, the status line shows backfill progress and load errors.
-- [ ] Refresh intervals from `[PeriodCharts][[refresh]]` are honoured.
+- [ ] Refresh intervals from `[Charts][[refresh]]` are honoured.
 
 Other pages and languages:
 - [ ] Statistics, history, news and about pages still render.

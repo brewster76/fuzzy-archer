@@ -8,10 +8,10 @@ import pytest
 from user import historyperiods as hp
 from user import historywriter as hw
 from user.historydata import generate_mutable, is_due, resolve_week_start
-from user.historyconfig import PeriodChartsConfig
+from user.historyconfig import ChartsConfig
 
 BERLIN = hp.StationZone(zoneinfo.ZoneInfo('Europe/Berlin'), 'Europe/Berlin')
-SECTION = {'generate_history': 'true', 'period_chart_items': ['outTemp'], 'outTemp': {'outTemp': {}}}
+SECTION = {'generate_history': 'true', 'chart_items': ['outTemp'], 'outTemp': {'outTemp': {}}}
 CHANGED_SECTION = dict(SECTION, outTemp={'outTemp': {}, 'dewpoint': {}})
 SCHEMA_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'docs', 'schemas')
 
@@ -33,7 +33,7 @@ class FakeBuild(object):
 def run(tmp_path, now, build, section=SECTION, week_start=6):
     root = str(tmp_path / 'html' / 'historic_data')
     state = str(tmp_path / 'state')
-    config = PeriodChartsConfig(section, 'wx_binding')
+    config = ChartsConfig(section, 'wx_binding')
     written = generate_mutable(root, state, config, BERLIN, week_start, now, None, 'wx_binding', build=build)
     return root, written
 
@@ -154,7 +154,7 @@ def test_integration_with_database(tmp_path):
         manager.addRecord(agg.make_records())
         now = agg.ZONE.day_start(agg.FIRST_DAY + dt.timedelta(days=8)) + 6 * 3600 + 120
         root = str(tmp_path / 'historic_data')
-        config = PeriodChartsConfig(dict(agg.SECTION, generate_history='true'), 'wx_binding')
+        config = ChartsConfig(dict(agg.SECTION, generate_history='true'), 'wx_binding')
         written = generate_mutable(root, str(tmp_path / 'state'), config, agg.ZONE, 6, now,
                                    lambda b: manager, 'wx_binding')
         assert len(written) == 7

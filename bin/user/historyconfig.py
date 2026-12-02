@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 #    See the file LICENSE.txt for your rights.
-"""Resolution of the [PeriodCharts] skin configuration into per-view series and observation plans.
+"""Resolution of the [Charts] skin configuration into per-view series and observation plans.
+
+One configuration serves the Live view (rolling window, data in weewxData.json, updated via MQTT) and
+the period views Day / Week / Month / Year (period files).
 
 Works on plain dicts (configobj sections are dicts). See docs/historic-data-contract.md, section 6.
 """
@@ -9,10 +12,13 @@ import datetime
 import logging
 import math
 
-from user.historyperiods import PERIODS, NATIVE, normalize_resolution
+from user.historyperiods import PERIODS, NATIVE, CALENDAR_DAY, normalize_resolution
 
 log = logging.getLogger(__name__)
 
+LIVE = 'live'
+VIEWS = (LIVE,) + PERIODS   # reserved names: view sections, never chart or series ids
+LEGACY_SECTIONS = ('LiveCharts',)
 PLOT_TYPES = ('line', 'bar', 'scatter')
 SUPPORTED_AGGREGATES = ('avg', 'sum', 'min', 'max', 'count', 'first', 'last', 'vecdir', 'vecavg')
 SUPPORTED_STATISTICS = ('min', 'max', 'avg', 'sum', 'vecavg', 'vecdir')
@@ -21,6 +27,7 @@ VECTOR_AGGREGATES = ('vecdir', 'vecavg')
 
 DEFAULT_REFRESH = {'day': 0, 'week': 3600, 'month': 10800, 'year': 21600}
 DEFAULT_VIEW_RESOLUTIONS = {
+    'live': {'line': NATIVE, 'bar': 'PT30M'},
     'day': {'line': NATIVE, 'bar': NATIVE},
     'week': {'line': 'PT15M', 'bar': 'PT1H'},
     'month': {'line': 'PT2H', 'bar': 'P1D'},
@@ -30,6 +37,19 @@ DEFAULT_VIEW_RESOLUTIONS = {
 
 class ConfigError(ValueError):
     pass
+
+
+_legacy_warned = set()
+
+
+def warn_legacy_sections(skin_dict, report_name=None):
+    """[LiveCharts] was replaced by [Charts]; it is ignored (logged once)."""
+    for name in LEGACY_SECTIONS:
+        key = (report_name, name)
+        if name in (skin_dict or {}) and key not in _legacy_warned:
+            _legacy_warned.add(key)
+            log.warning("Report %s: section [%s] is no longer supported and is ignored. Move its charts to "
+                        "[Charts] (see the fuzzy-archer README, 'Charts')", report_name or '?', name)
 
 
 def as_list(value):
@@ -108,14 +128,18 @@ class SeriesConfig(object):
 
 
 class ChartConfig(object):
-    def __init__(self, chart_id, options, series):
+    def __init__(self, chart_id, options, series, views=None):
         self.chart_id = chart_id
         self.options = options
         self.series = series
+        self.views = views or {}    # view -> scalar chart option overrides (e.g. show = false)
+
+    def shown_in(self, view):
+        return as_bool(self.views.get(view, {}).get('show'), True)
 
 
-class PeriodChartsConfig(object):
-    """Resolved [PeriodCharts] configuration."""
+class ChartsConfig(object):
+    """Resolved [Charts] configuration."""
 
     def __init__(self, section, default_binding='wx_binding'):
         section = section or {}
@@ -126,7 +150,7 @@ class PeriodChartsConfig(object):
         self.charts = self._resolve_charts(section)
 
     def _resolve_options(self, section):
-        self.chart_items = as_list(section.get('period_chart_items'))
+        self.chart_items = as_list(section.get('chart_items'))
         self.generate = as_bool(section.get('generate'), True)
         self.generate_history = as_bool(section.get('generate_history'), False)
         self.data_url = str(section.get('data_url') or 'historic_data').strip().strip('/') or 'historic_data'
@@ -155,19 +179,25 @@ class PeriodChartsConfig(object):
         defaults = section.get('defaults') or {}
         self.line_aggregate_type = str(defaults.get('line_aggregate_type') or 'avg').strip()
         self.view_resolutions = {}
-        for view in PERIODS:
+        for view in VIEWS:
             view_defaults = defaults.get(view) or {}
             self.view_resolutions[view] = {
                 kind: normalize_resolution(view_defaults.get(kind, DEFAULT_VIEW_RESOLUTIONS[view][kind]))
                 for kind in ('line', 'bar')
             }
+            if view == LIVE and CALENDAR_DAY in self.view_resolutions[view].values():
+                raise ConfigError("[Charts] [[defaults]] [[[live]]]: resolution %s is not supported in the "
+                                  "Live view" % CALENDAR_DAY)
 
     def _resolve_charts(self, section):
         charts = []
         for chart_id in self.chart_items:
             chart_section = section.get(chart_id)
+            if chart_id in VIEWS or chart_id in ('refresh', 'defaults'):
+                self._error("[Charts] '%s' is a reserved name and cannot be used as chart id" % chart_id)
+                continue
             if not isinstance(chart_section, dict):
-                self._error("[PeriodCharts] chart '%s' listed in period_chart_items has no section" % chart_id)
+                self._error("[Charts] chart '%s' listed in chart_items has no section" % chart_id)
                 continue
             chart = self._resolve_chart(chart_id, chart_section)
             if chart.series:
@@ -185,19 +215,28 @@ class PeriodChartsConfig(object):
             try:
                 options['showEmptyStartDate'] = datetime.date.fromisoformat(str(start_date).strip()).isoformat()
             except ValueError:
-                self._error("[PeriodCharts] [[%s]]: showEmptyStartDate '%s' is not a date (YYYY-MM-DD), "
+                self._error("[Charts] [[%s]]: showEmptyStartDate '%s' is not a date (YYYY-MM-DD), "
                             "ignored" % (chart_id, start_date))
                 del options['showEmptyStartDate']
+        views = {}
         series = []
         for series_id, series_section in chart_section.items():
             if not isinstance(series_section, dict):
                 continue
+            if series_id in VIEWS:
+                views[series_id] = {k: v for k, v in series_section.items() if not isinstance(v, dict)}
+                try:
+                    as_bool(views[series_id].get('show'), True)
+                except ConfigError as e:
+                    self._error("[Charts] [[%s]] [[[%s]]]: %s, ignored" % (chart_id, series_id, e))
+                    views[series_id].pop('show')
+                continue
             try:
                 series.append(self._resolve_series(chart_id, series_id, series_section))
             except ValueError as e:
-                self._error("[PeriodCharts] [[%s]] [[[%s]]]: %s. Series skipped." % (chart_id, series_id, e))
+                self._error("[Charts] [[%s]] [[[%s]]]: %s. Series skipped." % (chart_id, series_id, e))
         self._apply_references(chart_id, series)
-        return ChartConfig(chart_id, options, series)
+        return ChartConfig(chart_id, options, series, views)
 
     def _apply_references(self, chart_id, series):
         """dataReferences: referenced series use the grid of the referencing series (values are matched
@@ -208,27 +247,27 @@ class PeriodChartsConfig(object):
             for ref_id in as_list(s.options.get('dataReferences')):
                 ref = by_id.get(ref_id)
                 if ref is None or ref is s:
-                    log.warning("[PeriodCharts] [[%s]] [[[%s]]]: dataReferences '%s' is not a series of "
+                    log.warning("[Charts] [[%s]] [[[%s]]]: dataReferences '%s' is not a series of "
                                 "this chart, ignored", chart_id, s.series_id, ref_id)
                     continue
-                for view in PERIODS:
+                for view in VIEWS:
                     vs = s.views[view]
                     rv = ref.views[view]
                     if rv.resolution != vs.resolution:
                         owner = forced.get((ref_id, view))
                         if owner is not None:
-                            log.warning("[PeriodCharts] [[%s]]: series '%s' is referenced with different "
+                            log.warning("[Charts] [[%s]]: series '%s' is referenced with different "
                                         "resolutions in view '%s'; keeping the one of '%s'",
                                         chart_id, ref_id, view, owner)
                             continue
                         try:
                             new_rv = ref.resolve(view, vs.resolution)
                         except ValueError as e:
-                            self._error("[PeriodCharts] [[%s]] [[[%s]]]: cannot use resolution %s of "
+                            self._error("[Charts] [[%s]] [[[%s]]]: cannot use resolution %s of "
                                         "referencing series '%s' in view '%s': %s"
                                         % (chart_id, ref_id, vs.resolution, s.series_id, view, e))
                             continue
-                        log.info("[PeriodCharts] [[%s]] [[[%s]]]: view '%s' uses resolution %s of "
+                        log.info("[Charts] [[%s]] [[[%s]]]: view '%s' uses resolution %s of "
                                  "referencing series '%s'", chart_id, ref_id, view, vs.resolution, s.series_id)
                         new_rv.needed = rv.needed
                         ref.views[view] = rv = new_rv
@@ -273,7 +312,7 @@ class PeriodChartsConfig(object):
 
     def _resolve_series_views(self, data_type, binding, plot_type, section, explicit_statistics):
         views = {}
-        for view in PERIODS:
+        for view in VIEWS:
             view_section = section.get(view)
             if not isinstance(view_section, dict):
                 view_section = {}
@@ -293,6 +332,11 @@ class PeriodChartsConfig(object):
             resolution = self.view_resolutions[view][kind]
         else:
             resolution = normalize_resolution(resolution)
+        if view == LIVE and resolution == CALENDAR_DAY:
+            if 'aggregateInterval' in view_section:
+                raise ConfigError("resolution %s is not supported in the Live view" % CALENDAR_DAY)
+            # inherited from the series: the Live view keeps its default grid
+            resolution = self.view_resolutions[view]['bar' if plot_type == 'bar' else 'line']
         aggregate_type = view_section.get('aggregateType', section.get('aggregateType'))
         aggregate_type = str(aggregate_type).strip() if aggregate_type is not None else None
         effective_type, aggregate_type = self._resolve_aggregate(view, data_type, plot_type,
@@ -329,6 +373,8 @@ class PeriodChartsConfig(object):
         series = {}
         observations = {}
         for chart in self.charts:
+            if not chart.shown_in(view):
+                continue
             for s in chart.series:
                 vs = s.views[view]
                 if not (vs.show or vs.needed):
@@ -342,11 +388,42 @@ class PeriodChartsConfig(object):
                         obs['statistics'].append(stat)
         return series, observations
 
+    def live_observations(self):
+        """Observations whose native records the Live view needs: obs_key -> {'data_binding', 'data_type',
+        'extremes': [min/max]}. Wind direction always brings wind speed (vector statistics / aggregation).
+        Daily extremes are only queried for series showing min/max mark points."""
+        series, _ = self.view_plan(LIVE)
+        result = {}
+
+        def add(binding, data_type):
+            return result.setdefault(observation_key(binding, data_type),
+                                     {'data_binding': binding, 'data_type': data_type, 'extremes': []})
+
+        for chart in self.charts:
+            if not chart.shown_in(LIVE):
+                continue
+            for s in chart.series:
+                vs = s.views[LIVE]
+                if vs.key not in series:
+                    continue
+                if vs.data_type in ('wind',) + WIND_COMPONENTS:
+                    add(vs.binding, 'windDir')
+                    add(vs.binding, 'windSpeed')
+                    if vs.data_type == 'wind':
+                        continue
+                entry = add(vs.binding, vs.data_type)
+                for name, option in (('min', 'showMinMarkPoint'), ('max', 'showMaxMarkPoint')):
+                    if as_bool(s.options.get(option), False) and name not in entry['extremes']:
+                        entry['extremes'].append(name)
+        return result
+
     def to_frontend(self):
         """Chart definitions for weewxData.json 'period_charts' (labels / units are added by the caller)."""
         result = {}
         for chart in self.charts:
             chart_dict = dict(chart.options)
+            chart_dict['views'] = {view: dict(chart.views.get(view, {}), show=chart.shown_in(view))
+                                   for view in VIEWS}
             chart_dict['series'] = {}
             for s in chart.series:
                 series_dict = dict(s.options)

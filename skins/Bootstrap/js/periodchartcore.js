@@ -1,6 +1,7 @@
 /*
- * Period charts: pure ECharts option building for the Day/Week/Month/Year views
- * (docs/historic-data-contract.md, sections 3 and 6). No DOM access; formatting, unit conversion and
+ * Charts: pure ECharts option building for the Live view and the Day/Week/Month/Year views
+ * (docs/historic-data-contract.md, sections 3, 6 and 8.1). The Live view passes period-like data
+ * built by livecore.js. No DOM access; formatting, unit conversion and
  * ECharts helpers are injected through `env`, so the module is testable with node.
  *
  * env = {
@@ -141,6 +142,47 @@
         return result;
     }
 
+    /** False when the chart is switched off for `view` ([[[<view>]]] show = false). */
+    function chartShown(chartConfig, view) {
+        let viewOptions = chartConfig && chartConfig.views ? chartConfig.views[view] : undefined;
+        return !viewOptions || boolOption(viewOptions.show, true);
+    }
+
+    /** Chart options with the scalar overrides of [[[<view>]]] applied. */
+    function effectiveChart(chartConfig, view) {
+        let result = Object.assign({}, chartConfig || {});
+        let viewOptions = chartConfig && chartConfig.views ? chartConfig.views[view] : undefined;
+        if (viewOptions) {
+            for (let key of Object.keys(viewOptions)) {
+                if (key !== "show") {
+                    result[key] = viewOptions[key];
+                }
+            }
+        }
+        return result;
+    }
+
+    /** Per-day extremes of a Live observation: [{name, value, ms}] (converted). */
+    function convertExtremes(env, observation, target) {
+        let result = [];
+        if (!observation || !Array.isArray(observation.extremes)) {
+            return null;
+        }
+        for (let day of observation.extremes) {
+            for (let name of ["min", "max"]) {
+                let raw = day[name];
+                if (!Array.isArray(raw) || raw[1] === null || raw[1] === undefined) {
+                    continue;
+                }
+                let value = convertValue(env, raw[0], observation.unit, target);
+                if (value !== null) {
+                    result.push({name: name, value: value, ms: raw[1] * 1000});
+                }
+            }
+        }
+        return result;
+    }
+
     /**
      * Resolves the series of one chart for one view against a period file.
      * Returns [{id, label, plotType, color, decimals, yAxisIndex, unitLabel, group, resolution,
@@ -184,6 +226,7 @@
                     points.push({start: p[0] * 1000, end: p[1] * 1000, value: value, provisional: p[3] === 1});
                 }
             }
+            let observation = data.observations ? data.observations[viewConfig.observation] : undefined;
             let plotType = viewConfig.plot_type || options.plotType || "line";
             let ownReferences = asList(options.dataReferences).filter(function (ref) { return ref !== seriesId; });
             let baseLabel = env.decode(options.label || seriesId);
@@ -209,7 +252,9 @@
                 resolution: viewConfig.resolution,
                 aggregateType: aggregateType || null,
                 points: points,
-                stats: convertStats(env, data.observations ? data.observations[viewConfig.observation] : undefined, target, group),
+                stats: convertStats(env, observation, target, group),
+                // Live: min/max of every day instead of single period extremes
+                extremes: convertExtremes(env, observation, target),
                 options: options,
                 missing: fileSeries === undefined,
             });
@@ -237,13 +282,20 @@
     function lineData(points) {
         let result = [];
         let previous = null;
+        let broken = false;
         for (let p of points) {
-            if (previous !== null && p.start > previous.end) {
-                // archive gap between records / buckets: break the line
-                result.push([(previous.end + p.start) / 2, null]);
+            if (!Number.isFinite(p.value)) {
+                broken = true;
+                continue;
+            }
+            if (previous !== null && (broken || p.start > previous.end)) {
+                // gap or missing value: break the line on an existing x value, so the axis pointer
+                // only snaps to x values with data
+                result.push([previous.end, null]);
             }
             result.push([p.end, p.value]);
             previous = p;
+            broken = false;
         }
         return result;
     }
@@ -350,8 +402,8 @@
     }
 
     /** Tooltip of a min/max mark point: time of the extreme, series and value. */
-    function extremeTooltip(series, name, env) {
-        let stat = series && series.stats ? series.stats[name] : undefined;
+    function extremeTooltip(series, name, env, extreme) {
+        let stat = extreme || (series && series.stats ? series.stats[name] : undefined);
         if (!stat || stat.ms === null || stat.ms === undefined) {
             return "";
         }
@@ -362,27 +414,67 @@
         return "<table>" + tooltipHeaderRow(header) + tooltipValueRow(series.color, label, shown) + "</table>";
     }
 
+    function comparableExtremes(series) {
+        // Raw record extremes are not comparable with summed buckets or vector directions.
+        return series.aggregateType !== "sum" && series.aggregateType !== "vecdir" && series.group !== "group_direction";
+    }
+
+    /**
+     * Min/max mark points of a series: [{name, value, ms, x, id}].
+     * Live (series.extremes): one pair per calendar day, extremes outside the axis are dropped.
+     * Periods: the period extremes, clamped to a rolling axis (whole-day summaries may lie just outside).
+     */
+    function markerStats(series, axis) {
+        let result = [];
+        if (!comparableExtremes(series)) {
+            return result;
+        }
+        let show = {max: boolOption(series.options.showMaxMarkPoint, false),
+            min: boolOption(series.options.showMinMarkPoint, false)};
+        if (Array.isArray(series.extremes)) {
+            for (let extreme of series.extremes) {
+                if (show[extreme.name] && Number.isFinite(extreme.value)
+                        && (!axis || (extreme.ms > axis.startMs && extreme.ms <= axis.endMs))) {
+                    result.push({name: extreme.name, value: extreme.value, ms: extreme.ms, x: extreme.ms,
+                        id: extreme.name + "@" + extreme.ms});
+                }
+            }
+            return result;
+        }
+        for (let name of ["max", "min"]) {
+            let stat = series.stats[name];
+            if (!show[name] || !stat || stat.ms === null || stat.ms === undefined || !Number.isFinite(stat.value)) {
+                continue;
+            }
+            let x = axis ? Math.min(Math.max(stat.ms, axis.startMs), axis.endMs) : stat.ms;
+            result.push({name: name, value: stat.value, ms: stat.ms, x: x, id: name});
+        }
+        return result;
+    }
+
+    /** Mark point name -> {name: "min"|"max", extreme} (Live names carry the time: "max@<ms>"). */
+    function parseMarkerName(series, id) {
+        let name = String(id).split("@")[0];
+        if (name !== "min" && name !== "max") {
+            return null;
+        }
+        let extreme = Array.isArray(series.extremes)
+            ? series.extremes.find(function (e) { return e.name + "@" + e.ms === id; }) : undefined;
+        return {name: name, extreme: extreme};
+    }
+
     /** Server-side statistics as mark points / mark line (§6, E6). */
     function markers(series, env, axis) {
         let result = {};
         let format = function (value) { return env.format(value, series.decimals); };
-        // Raw record extremes are not comparable with summed buckets or vector directions.
-        let comparable = series.aggregateType !== "sum" && series.aggregateType !== "vecdir" && series.group !== "group_direction";
+        let comparable = comparableExtremes(series);
         let points = [];
-        let wanted = [["max", boolOption(series.options.showMaxMarkPoint, false), "top"],
-            ["min", boolOption(series.options.showMinMarkPoint, false), "bottom"]];
-        for (let [name, show, position] of wanted) {
-            let stat = series.stats[name];
-            if (!show || !comparable || !stat || stat.ms === null) {
-                continue;
-            }
-            let tip = extremeTooltip(series, name, env);
-            // Extremes come from whole-day summaries and may lie just outside a rolling axis.
-            let x = axis ? Math.min(Math.max(stat.ms, axis.startMs), axis.endMs) : stat.ms;
+        for (let stat of markerStats(series, axis)) {
+            let tip = extremeTooltip(series, stat.name, env, stat);
             points.push({
-                coord: [x, stat.value],
-                name: name,
-                label: {show: true, position: position, formatter: format(stat.value)},
+                coord: [stat.x, stat.value],
+                name: stat.id,
+                label: {show: true, position: stat.name === "max" ? "top" : "bottom", formatter: format(stat.value)},
                 tooltip: {formatter: function () { return tip; }},
             });
         }
@@ -434,7 +526,7 @@
                 renderItem: barRenderer(series, env),
                 dimensions: ["start", "end", "value", "provisional", "center"],
                 encode: {x: 4, y: 2},
-                data: series.points.map(function (p) {
+                data: series.points.filter(function (p) { return Number.isFinite(p.value); }).map(function (p) {
                     return [p.start, p.end, p.value, p.provisional ? 1 : 0, (p.start + p.end) / 2];
                 }),
                 itemStyle: {color: series.color},
@@ -444,7 +536,9 @@
         let symbol = series.options.symbol || (series.plotType === "scatter" ? "circle" : "none");
         let result = Object.assign(base, {
             type: series.plotType === "scatter" ? "scatter" : "line",
-            data: series.plotType === "scatter" ? scatterData(series, all) : lineData(series.points),
+            data: series.plotType === "scatter"
+                ? scatterData(series, all).filter(function (point) { return Number.isFinite(point[1]); })
+                : lineData(series.points),
             symbol: symbol,
             symbolKeepAspect: true,
             itemStyle: {color: series.color},
@@ -466,7 +560,7 @@
 
     function symbolFunction(source) {
         try {
-            // same semantics as [LiveCharts] symbolSize (function expression)
+            // same semantics as the former [LiveCharts] symbolSize (function expression)
             let fn = new Function("return " + source)();
             return typeof fn === "function" || Number.isFinite(fn) ? fn : 4;
         } catch (e) {
@@ -474,7 +568,7 @@
         }
     }
 
-    function yAxes(prepared, env, chartOptions) {
+    function yAxes(prepared, env, chartOptions, axisRange) {
         let axes = [];
         for (let series of prepared) {
             let index = series.yAxisIndex;
@@ -542,18 +636,8 @@
                         dataValues.push(point.value);
                     }
                 }
-                let comparable = series.aggregateType !== "sum" && series.aggregateType !== "vecdir"
-                    && series.group !== "group_direction";
-                if (!comparable) {
-                    continue;
-                }
-                if (boolOption(series.options.showMinMarkPoint, false) && series.stats.min
-                    && Number.isFinite(series.stats.min.value)) {
-                    markerValues.push(series.stats.min.value);
-                }
-                if (boolOption(series.options.showMaxMarkPoint, false) && series.stats.max
-                    && Number.isFinite(series.stats.max.value)) {
-                    markerValues.push(series.stats.max.value);
+                for (let stat of markerStats(series, axisRange)) {
+                    markerValues.push(stat.value);
                 }
             }
             if (dataValues.length > 0 && markerValues.length > 0) {
@@ -623,7 +707,8 @@
             tip: null,
             enter: function (seriesIndex, name) {
                 let series = prepared[seriesIndex];
-                this.tip = series && (name === "min" || name === "max") ? extremeTooltip(series, name, env) || null : null;
+                let marker = series ? parseMarkerName(series, name) : null;
+                this.tip = marker ? extremeTooltip(series, marker.name, env, marker.extreme) || null : null;
                 return this.tip !== null;
             },
             leave: function () {
@@ -667,7 +752,10 @@
                     continue;
                 }
                 if (point !== null) {
-                    let header = env.formatInterval(point.start, point.end, series.resolution);
+                    // archive records: the record time; aggregates: their interval
+                    let header = series.resolution === "native" && typeof env.formatDateTime === "function"
+                        ? env.formatDateTime(point.end)
+                        : env.formatInterval(point.start, point.end, series.resolution);
                     if (header !== lastHeader) {
                         html += tooltipHeaderRow(header);
                         lastHeader = header;
@@ -691,12 +779,12 @@
 
     /**
      * Complete ECharts option for one chart.
-     * ctx = {view, data, chartConfig, env, legendSelected}
+     * ctx = {view, data, chartConfig, env, legendSelected, toolbox (default true)}
      */
     function buildOption(ctx) {
         let env = ctx.env;
         let data = ctx.data;
-        let chartOptions = ctx.chartConfig || {};
+        let chartOptions = effectiveChart(ctx.chartConfig, ctx.view);
         let all = prepareSeries(chartOptions, data, ctx.view, env);
         let prepared = all.filter(function (s) { return !s.referenceOnly; });
         let hover = markerHover(prepared, env);
@@ -717,7 +805,7 @@
             legend.push(item);
         }
         let sunEvents = Array.isArray(data.sun_events) ? data.sun_events : [];
-        if ((ctx.view === "day" || ctx.view === "week") && sunEvents.length > 1) {
+        if ((ctx.view === "live" || ctx.view === "day" || ctx.view === "week") && sunEvents.length > 1) {
             series.push(dayNightSeries(sunEvents, axis));
         }
         let option = {
@@ -726,7 +814,7 @@
             backgroundColor: BACKGROUND_COLOR,
             color: prepared.map(function (s) { return s.color; }),
             toolbox: {
-                show: true,
+                show: ctx.toolbox !== false,
                 top: 10,
                 feature: {
                     dataZoom: {
@@ -751,7 +839,7 @@
                 type: "time",
                 min: axis.startMs,
                 max: axis.endMs,
-                minInterval: X_MIN_INTERVAL[ctx.view],
+                minInterval: ctx.view === "live" ? (axis.endMs - axis.startMs) / 8 : X_MIN_INTERVAL[ctx.view],
                 axisLine: {show: false},
                 axisTick: {show: false},
                 splitLine: {show: true},
@@ -761,7 +849,7 @@
                     rich: {day: {fontSize: "10px", fontWeight: "bold"}},
                 },
             },
-            yAxis: yAxes(prepared, env, chartOptions),
+            yAxis: yAxes(prepared, env, chartOptions, axis),
             series: series,
         };
         if (ctx.legendSelected) {
@@ -778,6 +866,8 @@
         escapeHtml: escapeHtml,
         findPoint: findPoint,
         convertStats: convertStats,
+        chartShown: chartShown,
+        effectiveChart: effectiveChart,
         prepareSeries: prepareSeries,
         hasData: hasData,
         showEmpty: showEmpty,
@@ -785,6 +875,7 @@
         scatterData: scatterData,
         barRenderer: barRenderer,
         markers: markers,
+        markerStats: markerStats,
         extremeTooltip: extremeTooltip,
         markerHover: markerHover,
         statSuffix: statSuffix,

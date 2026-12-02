@@ -106,7 +106,7 @@ def atomic_write(path, data, tmp_dir=None):
                 raise
             if not _cross_device_warned:
                 log.warning("%s and %s are on different file systems; temporary files are written next to "
-                            "the published files. Set [PeriodCharts] state_root to a directory on the same "
+                            "the published files. Set [Charts] state_root to a directory on the same "
                             "file system as HTML_ROOT (but outside of it).", tmp_dir, directory)
                 _cross_device_warned = True
             _unlink_quietly(tmp)

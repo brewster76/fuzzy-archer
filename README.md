@@ -50,15 +50,20 @@ Read the upgrading guides in the wiki, if you already have an older version inst
 
 New in the next version (unreleased):
 - Day / Week / Month / Year are now interactive ECharts views inside the Live page (`index.html#day`, `#week/20261116`,
-  `#month/202611`, `#year/2026`) instead of PNG images. Live! is unchanged.
+  `#month/202611`, `#year/2026`) instead of PNG images.
   - Week, month and year open as rolling windows (last 8 / 32 / 367 days); the arrows and the calendar
     picker switch to calendar periods. The running day/period is refreshed in the background.
-  - Charts are configured in the new section `[PeriodCharts]` of skin.conf (same display options as `[LiveCharts]`).
-  - The bundled Bootstrap skin defaults to `[PeriodCharts] generate_history = false`: it generates today's day and rolling week/month/year views, without automatic historical backfill. See the [history data contract](docs/historic-data-contract.md#6-configuration-periodcharts) for details and the custom-configuration fallback.
+  - **Breaking change:** all charts, including Live!, are configured in one new section `[Charts]` (list `chart_items`).
+    The former section `[LiveCharts]` is ignored (a warning is logged); move custom chart
+    settings from weewx.conf into `[Charts]`. Per-view differences go into `[[[[live]]]]` / `[[[[day]]]]` … below a
+    series, a chart is hidden in a view with `[[[live]]] show = false` below the chart.
+  - Live! uses the same chart renderer as the period views: rolling window with MQTT updates, aggregation in the
+    browser, one min/max marker pair per calendar day. `js/charts.js` was removed.
+  - The bundled Bootstrap skin defaults to `[Charts] generate_history = false`: it generates today's day and rolling week/month/year views, without automatic historical backfill. See the [history data contract](docs/historic-data-contract.md#6-configuration-charts) for details and the custom-configuration fallback.
 - Data files are written to `historic_data/` in the report directory: the running and rolling periods by the new
   `user.historydata.PeriodDataGenerator` on every report run, completed periods by a low-priority background
   worker that builds the whole history once and then keeps up with new periods.
-- Regenerate completed periods after correcting archive data or changing `[PeriodCharts]`
+- Regenerate completed periods after correcting archive data or changing `[Charts]`
   (including `gap_threshold`; completed periods are not automatically recalculated):
   `python -m user.historyregen --period all` (run with WeeWX's Python, the WeeWX `bin` directory
   on `PYTHONPATH`; see `python -m user.historyregen --help`).

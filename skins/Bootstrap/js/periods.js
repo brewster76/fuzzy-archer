@@ -1,7 +1,7 @@
 /*
  * Period views controller: tabs, hash routing (#day/20261118, #week, #week/20261115, #month/202611,
  * #year/2026; Live = no hash), per-view selection memory and request tokens against stale results.
- * Live! (site.js / charts.js / gauges.js) is not modified; its charts are only resized when its
+ * Live! (site.js / livecharts.js / gauges.js) is not routed here; its charts are only resized when its
  * container becomes visible again.
  */
 const PeriodViews = (function () {
@@ -214,13 +214,8 @@ const PeriodViews = (function () {
     }
 
     function resizeLiveCharts() {
-        if (typeof charts === "undefined") {
-            return;
-        }
-        for (let id of Object.keys(charts)) {
-            if (charts[id] !== undefined && charts[id] !== null && typeof charts[id].resize === "function") {
-                charts[id].resize();
-            }
+        if (typeof LiveCharts !== "undefined") {
+            LiveCharts.resize();
         }
     }
 

@@ -26,7 +26,7 @@
                 <a href="https://echarts.apache.org/examples/en/index.html">Apache eCharts</a> and by Python scripts
                 which hook into WeeWX.</p>
 
-            <p>Optionally, using MQTT, the gauges and charts can be updated as the weatherstation sends a "loop" value.</p>
+            <p>Optionally, using MQTT, the gauges and charts can be updated as the weather station sends a "loop" value.</p>
 
             <p>The code for this skin can be found on github:
                 <a href="https://github.com/brewster76/fuzzy-archer">github.com/brewster76/fuzzy-archer</a>
@@ -75,11 +75,14 @@
                 header = "News"
                 body = "We have news, but no pictures."
 
-        [[[LiveCharts]]]
-            live_chart_items = inTemp, outTemp, barometer, rain, outHumidity, wind, windDir, radiation # radiation is already preconfigured in skin.conf
+        [[[Charts]]]
+            chart_items = inTemp, outTemp, barometer, rain, outHumidity, wind, windDir, radiation # radiation is already preconfigured in skin.conf
+            [[[[radiation]]]]
+                [[[[[live]]]]]
+                    show = true # radiation is hidden in the Live view by default
             [[[[inTemp]]]]
                 [[[[[inTemp]]]]]
-                    payload_key = inTemp_F
+                    payload_key = inTemp_F # Live view only (MQTT)
                     showMaxMarkPoint = true
                     showMinMarkPoint = true
                     showAvgMarkLine = true

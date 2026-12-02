@@ -3,7 +3,7 @@
 """Report generator for the period views: writes the running calendar periods (current/*) and the
 rolling windows (rolling/*) plus current.json. Completed periods are written by the backfill worker.
 
-Add user.historydata.PeriodDataGenerator to [Generators] generator_list and configure [PeriodCharts].
+Add user.historydata.PeriodDataGenerator to [Generators] generator_list and configure [Charts].
 See docs/historic-data-contract.md, sections 2, 4 and 7.
 """
 
@@ -15,7 +15,7 @@ import time
 
 from user import historyperiods as hp
 from user import historywriter as hw
-from user.historyconfig import PeriodChartsConfig
+from user.historyconfig import ChartsConfig, warn_legacy_sections
 
 log = logging.getLogger(__name__)
 
@@ -214,20 +214,21 @@ try:
     import weewx.reportengine
 
     class PeriodDataGenerator(weewx.reportengine.ReportGenerator):
-        """Writes current and rolling period files of [PeriodCharts]."""
+        """Writes current and rolling period files of [Charts]."""
 
         def run(self):
-            section = self.skin_dict.get('PeriodCharts')
+            warn_legacy_sections(self.skin_dict, self.skin_dict.get('REPORT_NAME'))
+            section = self.skin_dict.get('Charts')
             if not section:
-                log.info("PeriodDataGenerator: no [PeriodCharts] section, nothing to do")
+                log.info("PeriodDataGenerator: no [Charts] section, nothing to do")
                 return
             default_binding = self.skin_dict.get('data_binding', 'wx_binding')
-            config = PeriodChartsConfig(section, default_binding)
+            config = ChartsConfig(section, default_binding)
             if not config.generate:
                 log.debug("PeriodDataGenerator: generate = false for report %s", self.skin_dict.get('REPORT_NAME'))
                 return
             if not config.charts:
-                log.warning("PeriodDataGenerator: [PeriodCharts] contains no valid chart")
+                log.warning("PeriodDataGenerator: [Charts] contains no valid chart")
                 return
 
             from user.historyaggregate import SunEventProvider, station_location
@@ -271,7 +272,7 @@ try:
                     'default_binding': self.skin_dict.get('data_binding', 'wx_binding'),
                     'week_start': week_start,
                     'station_location': location,
-                    'period_charts': self.skin_dict['PeriodCharts'],
+                    'period_charts': self.skin_dict['Charts'],
                     'skin': {'Skyfield': self.skin_dict.get('Skyfield', {})},
                 })
                 historybackfill.spawn(state_directory)

@@ -1,7 +1,7 @@
-from user.historyconfig import PeriodChartsConfig, default_statistics
+from user.historyconfig import ChartsConfig, default_statistics
 
 SECTION = {
-    'period_chart_items': ['outTemp', 'rain', 'windDir', 'missing', 'broken'],
+    'chart_items': ['outTemp', 'rain', 'windDir', 'missing', 'broken'],
     'refresh': {'week': '600'},
     'defaults': {'week': {'line': '1800'}},
     'outTemp': {
@@ -18,7 +18,7 @@ SECTION = {
 
 
 def config():
-    return PeriodChartsConfig(SECTION, 'wx_binding')
+    return ChartsConfig(SECTION, 'wx_binding')
 
 
 def test_options_and_defaults():
@@ -35,10 +35,10 @@ def test_options_and_defaults():
 
 
 def test_gap_threshold_validation():
-    assert PeriodChartsConfig({'gap_threshold': '2.5'}).gap_threshold == 2.5
+    assert ChartsConfig({'gap_threshold': '2.5'}).gap_threshold == 2.5
     for threshold in ('-1', '100.1', 'nan'):
         try:
-            PeriodChartsConfig({'gap_threshold': threshold})
+            ChartsConfig({'gap_threshold': threshold})
         except ValueError as error:
             assert 'gap_threshold' in str(error)
         else:
@@ -66,9 +66,9 @@ def test_priority_and_keys():
 
 def test_view_plan_union_and_dedupe():
     section = dict(SECTION)
-    section['period_chart_items'] = ['outTemp', 'copy']
+    section['chart_items'] = ['outTemp', 'copy']
     section['copy'] = {'outTemp': {'statistics': 'sum'}}
-    c = PeriodChartsConfig(section, 'wx_binding')
+    c = ChartsConfig(section, 'wx_binding')
     series, observations = c.view_plan('month')
     assert list(series) == ['wx_binding/outTemp/avg/PT2H', 'wx_binding/dewpoint/avg/PT2H']
     assert observations['wx_binding/outTemp']['statistics'] == ['min', 'max', 'avg', 'sum']
@@ -96,11 +96,11 @@ def test_frontend_export():
 
 
 def test_generate_history_option():
-    c = PeriodChartsConfig({'generate': 'true', 'generate_history': 'false'})
+    c = ChartsConfig({'generate': 'true', 'generate_history': 'false'})
     assert c.generate is True
     assert c.generate_history is False
     assert frontend_config(c, 6, 300)['generate_history'] is False
-    assert PeriodChartsConfig({'generate_history': 'true'}).generate_history is True
+    assert ChartsConfig({'generate_history': 'true'}).generate_history is True
 
 
 def test_default_statistics():
@@ -158,10 +158,10 @@ def test_period_titles():
 
 
 def test_frontend_charts_and_config():
-    section = {'period_chart_items': ['wind', 'rain'],
+    section = {'chart_items': ['wind', 'rain'],
                'wind': {'windDir': {'plotType': 'scatter'}, 'windSpeed': {'seriesName': 'Mean'}},
                'rain': {'rain': {'plotType': 'bar', 'aggregateType': 'sum'}}}
-    config = PeriodChartsConfig(section, 'wx_binding')
+    config = ChartsConfig(section, 'wx_binding')
     groups = {'windDir': 'group_direction', 'windSpeed': 'group_speed', 'rain': 'group_rain'}
     units = {'group_direction': 'degree_compass', 'group_speed': 'km_per_hour', 'group_rain': 'mm'}
     charts = frontend_charts(config, groups.get, units.get, {'windDir': 'Windrichtung', 'rain': 'Regen'})
@@ -188,7 +188,7 @@ def test_frontend_charts_and_config():
 
 def test_data_references_share_the_grid_and_are_generated_when_hidden():
     section = {
-        'period_chart_items': ['lightning'],
+        'chart_items': ['lightning'],
         'lightning': {
             'lightning_distance': {'plotType': 'scatter', 'dataReferences': 'lightning_strike_count',
                                    'aggregateType': 'avg', 'week': {'aggregateInterval': 'PT1H'}},
@@ -197,7 +197,7 @@ def test_data_references_share_the_grid_and_are_generated_when_hidden():
             'other': {'dataReferences': 'unknown'},
         },
     }
-    c = PeriodChartsConfig(section, 'wx_binding')
+    c = ChartsConfig(section, 'wx_binding')
     count = c.charts[0].series[1].views
     assert count['day'].key == 'wx_binding/lightning_strike_count/none/native'
     assert count['week'].key == 'wx_binding/lightning_strike_count/sum/PT1H'
@@ -212,12 +212,12 @@ def test_data_references_share_the_grid_and_are_generated_when_hidden():
 
 def test_per_view_plot_type():
     section = {
-        'period_chart_items': ['temp', 'bad'],
+        'chart_items': ['temp', 'bad'],
         'temp': {'outTemp': {'week': {'plotType': 'bar', 'aggregateType': 'max'},
                              'month': {'plotType': 'scatter'}}},
         'bad': {'outTemp': {'week': {'plotType': 'bar'}}, 'other': {'day': {'plotType': 'pie'}}},
     }
-    c = PeriodChartsConfig(section, 'wx_binding')
+    c = ChartsConfig(section, 'wx_binding')
     views = c.charts[0].series[0].views
     assert [views[v].plot_type for v in ('day', 'week', 'month', 'year')] == ['line', 'bar', 'scatter', 'line']
     assert views['week'].key == 'wx_binding/outTemp/max/PT1H'     # bar default resolution of the view
@@ -229,10 +229,58 @@ def test_per_view_plot_type():
 
 
 def test_show_empty_start_date_is_validated():
-    section = {'period_chart_items': ['a', 'b'],
+    section = {'chart_items': ['a', 'b'],
                'a': {'showEmpty': 'true', 'showEmptyStartDate': ' 2024-03-01 ', 'outTemp': {}},
                'b': {'showEmpty': 'true', 'showEmptyStartDate': '01.03.2024', 'outTemp': {}}}
-    c = PeriodChartsConfig(section, 'wx_binding')
+    c = ChartsConfig(section, 'wx_binding')
     assert c.charts[0].options['showEmptyStartDate'] == '2024-03-01'
     assert 'showEmptyStartDate' not in c.charts[1].options
     assert any('showEmptyStartDate' in e for e in c.errors)
+
+def test_live_view_defaults_chart_views_and_live_observations():
+    from user.historyconfig import ChartsConfig
+    section = {
+        'chart_items': ['temp', 'rain', 'wind', 'daily'],
+        'temp': {'outTemp': {'showMaxMarkPoint': 'true', 'payload_key': 'outTemp_C'},
+                 'max_outTemp': {'data_type': 'outTemp', 'aggregateType': 'max', 'aggregateInterval': 'P1D',
+                                 'live': {'show': 'false'}}},
+        'rain': {'rain': {'plotType': 'bar', 'aggregateType': 'sum'}},
+        'wind': {'windDir': {'plotType': 'scatter'}},
+        'daily': {'live': {'show': 'false', 'height': '200px'}, 'outHumidity': {}},
+    }
+    c = ChartsConfig(section, 'wx_binding')
+    assert not c.errors
+    temp = c.charts[0]
+    assert temp.series[0].views['live'].resolution == 'native'
+    assert temp.series[1].views['live'].resolution == 'native'   # P1D inherited -> live default
+    assert temp.series[1].views['live'].show is False
+    assert c.charts[1].series[0].views['live'].resolution == 'PT30M'
+    assert c.charts[3].shown_in('live') is False and c.charts[3].shown_in('day') is True
+    series, _ = c.view_plan('live')
+    assert not any('outHumidity' in k for k in series)
+    live = c.live_observations()
+    assert live['wx_binding/outTemp']['extremes'] == ['max']
+    assert set(live) == {'wx_binding/outTemp', 'wx_binding/rain', 'wx_binding/windDir', 'wx_binding/windSpeed'}
+    front = c.to_frontend()
+    assert front['charts']['daily']['views']['live'] == {'show': False, 'height': '200px'}
+    assert front['charts']['temp']['series']['outTemp']['payload_key'] == 'outTemp_C'
+    assert 'live' in front['charts']['temp']['series']['outTemp']['views']
+
+
+def test_explicit_daily_resolution_in_live_view_is_an_error():
+    from user.historyconfig import ChartsConfig
+    c = ChartsConfig({'chart_items': ['t'], 't': {'outTemp': {'live': {'aggregateInterval': 'P1D'}}}}, 'wx_binding')
+    assert c.errors and not c.charts
+
+
+def test_live_changes_do_not_change_the_signature():
+    from user.historyconfig import ChartsConfig
+    a = ChartsConfig({'chart_items': ['t'], 't': {'outTemp': {}}}, 'wx_binding')
+    b = ChartsConfig({'chart_items': ['t'], 't': {'outTemp': {'live': {'show': 'false'}}}}, 'wx_binding')
+    assert a.signature() == b.signature()
+
+
+def test_legacy_sections_are_reported(caplog):
+    from user.historyconfig import warn_legacy_sections
+    warn_legacy_sections({'LiveCharts': {}, 'PeriodCharts': {}}, 'legacy-test')
+    assert 'LiveCharts' in caplog.text and 'PeriodCharts' not in caplog.text

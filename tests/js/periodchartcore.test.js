@@ -115,8 +115,11 @@ test("stat_units are used for statistics with a different unit", () => {
 test("line data is drawn at bucket end and broken at gaps", () => {
     const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", env);
     const data = cc.lineData(temp.points);
-    assert.deepStrictEqual(data.map((d) => d[0]), [1000000, 1300000, 1600000, 2200000, 2500000]);
+    // the null bucket is dropped; the break lies on an x value with data
+    assert.deepStrictEqual(data.map((d) => d[0]), [1000000, 1300000, 1300000, 2500000]);
     assert.strictEqual(data[2][1], null);
+    const gap = cc.lineData([{start: 0, end: 10, value: 1}, {start: 20, end: 30, value: 2}]);
+    assert.deepStrictEqual(gap, [[10, 1], [10, null], [30, 2]]);
 });
 
 test("markers use server statistics; sums get a legend total instead of mark points", () => {
@@ -241,7 +244,7 @@ test("buildOption: bar charts start at zero, direction axis 0..360, legend selec
         legendSelected: {"Rain (Sum)": false}}).option;
     assert.strictEqual(rain.series[0].type, "custom");
     assert.deepStrictEqual(rain.series[0].encode, {x: 4, y: 2});
-    assert.deepStrictEqual(rain.series[0].data.map((point) => point[4]), [1800000, 5400000]);
+    assert.deepStrictEqual(rain.series[0].data.map((point) => point[4]), [1800000]);
     assert.strictEqual(rain.tooltip.axisPointer.snap, true);
     assert.strictEqual(rain.yAxis[0].min, 0);
     assert.deepStrictEqual(rain.legend.selected, {"Rain (Sum)": false});
@@ -308,7 +311,7 @@ test("scatter with dataReferences works like Live: reference-only series, label,
     assert.strictEqual(option.yAxis.length, 1);
     assert.strictEqual(option.series[0].name, "Strikes / Distance (Average)");
     assert.deepStrictEqual(option.legend.data, [{name: "Strikes / Distance (Average)", icon: "path://M0 0"}]);
-    assert.deepStrictEqual(option.series[0].data, [[3600000, 12, 4], [7200000, null, 0]]);
+    assert.deepStrictEqual(option.series[0].data, [[3600000, 12, 4]]);
     assert.strictEqual(option.series[0].symbolSize(option.series[0].data[0]), 11);
     assert.match(option.tooltip.formatter([{axisValue: 1800000}]), /Strikes \/ Distance \(Average\).*4 \/ 12/s);
     assert.strictEqual(option.tooltip.formatter([{axisValue: 5400000}]), "");

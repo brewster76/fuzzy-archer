@@ -12,7 +12,7 @@ import weewx.schemas.wview_extended  # noqa: E402
 
 from user import historyperiods as hp  # noqa: E402
 from user.historyaggregate import build_period_data  # noqa: E402
-from user.historyconfig import PeriodChartsConfig  # noqa: E402
+from user.historyconfig import ChartsConfig  # noqa: E402
 
 SCHEMA_DIR = os.path.join(os.path.dirname(__file__), '..', '..', 'docs', 'schemas')
 ZONE = hp.StationZone(None, None)  # host local time, consistent with WeeWX daily summaries
@@ -20,7 +20,7 @@ FIRST_DAY = dt.date(2026, 6, 14)
 DAYS = 10
 
 SECTION = {
-    'period_chart_items': ['outTemp', 'rain', 'windDir'],
+    'chart_items': ['outTemp', 'rain', 'windDir'],
     'outTemp': {'outTemp': {}},
     'rain': {'rain': {'plotType': 'bar', 'aggregateType': 'sum', 'aggregateInterval': '1800',
                       'week': {'aggregateInterval': 'P1D'}}},
@@ -62,7 +62,7 @@ def schema_validator():
 
 
 def build(db, view, kind, span, generated, period_id=None, sun_events=None, gap_threshold=1.0):
-    config = PeriodChartsConfig(SECTION, 'wx_binding')
+    config = ChartsConfig(SECTION, 'wx_binding')
     series, observations = config.view_plan(view)
     data = build_period_data(lambda binding: db, 'wx_binding', series, observations, ZONE, kind, view,
                              period_id, span, generated, week_start=6, sun_events=sun_events,
@@ -149,8 +149,8 @@ def test_week_daily_sums_match_daily_totals(db, schema_validator):
 
 
 def test_unsupported_observation_is_omitted(db, schema_validator):
-    section = dict(SECTION, period_chart_items=['outTemp', 'missing'], missing={'pm4_0': {}})
-    config = PeriodChartsConfig(section, 'wx_binding')
+    section = dict(SECTION, chart_items=['outTemp', 'missing'], missing={'pm4_0': {}})
+    config = ChartsConfig(section, 'wx_binding')
     now = ZONE.day_start(FIRST_DAY + dt.timedelta(days=9)) + 10 * 3600
     for view, kind, span in (('day', 'calendar', hp.period_span(ZONE, 'day', FIRST_DAY + dt.timedelta(days=1))),
                              ('month', 'rolling', hp.rolling_window('month', now))):

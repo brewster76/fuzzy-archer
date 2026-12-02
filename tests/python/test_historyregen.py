@@ -19,7 +19,7 @@ class SeriesBuild(FakeBuild):
         return data
 
 
-SECTION2 = {'period_chart_items': ['outTemp', 'rain'], 'outTemp': {'outTemp': {}},
+SECTION2 = {'chart_items': ['outTemp', 'rain'], 'outTemp': {'outTemp': {}},
             'rain': {'rain': {'aggregate_type': 'sum'}}, 'backfill_pause': '0'}
 
 
@@ -109,9 +109,9 @@ def test_regenerate_missing_series_only(tmp_path):
 
 
 SKIN_CONF = """
-[PeriodCharts]
+[Charts]
     backfill_pause = 0
-    period_chart_items = outTemp,
+    chart_items = outTemp,
     [[outTemp]]
         [[[outTemp]]]
 [Generators]

@@ -1,9 +1,9 @@
 # Period views: data contract (schema version 1)
 
 This document is the binding contract between the backend (`bin/user/history*.py`) and the
-frontend period views **Day / Week / Month / Year**. It does **not** apply to `Live!`:
-`weewxData.json`, `ts.json`, `[LiveCharts]`, MQTT and the Live refresh stay unchanged
-(only additive keys are added to `weewxData.json`, see §8).
+frontend period views **Day / Week / Month / Year**. All views, including `Live!`, are configured in
+the section `[Charts]` (§6); the Live view gets its data from `weewxData.json` (§8.1) and MQTT, not
+from the period files.
 
 Reference: WeeWX 5.5.2. Machine-readable schemas: `docs/schemas/*.schema.json`.
 
@@ -137,14 +137,14 @@ historic_data/
   files are created in the unpublished `<state dir>/tmp` (see below), so report uploads (FTP, rsync)
   never see partial files. `os.replace` requires the state dir to be on the same file system as
   `HTML_ROOT`; otherwise the target directory is used as fallback and a warning is logged (set
-  `[PeriodCharts] state_root` accordingly, e.g. with separate Docker volumes).
+  `[Charts] state_root` accordingly, e.g. with separate Docker volumes).
   Order: data file → manifest segment → `manifest.json` (resp. `current.json`).
 * `rev` everywhere = first 12 hex chars of the SHA-1 of the written (compressed) bytes. The
   frontend fetches `…?r=<rev>`; a regenerated file gets a new `rev`, which invalidates browser
   and HTTP caches.
 * Worker state, retry counters and locks are **not** published. They live in
   `<WEEWX_ROOT>/<SQLITE_ROOT>/fuzzy_archer/<hash of absolute data root>/` (same base directory
-  the skin already uses for the skyfield ephemeris), overridable with `[PeriodCharts] state_root`.
+  the skin already uses for the skyfield ephemeris), overridable with `[Charts] state_root`.
 
 ## 3. Period file (`period-v1.schema.json`)
 
@@ -209,7 +209,7 @@ configured observation without a database column) is a configuration problem. It
 file with a logged warning; after adding the column, use `python -m user.historyregen --series <type>`
 to fill it into completed periods.
 
-`gaps` ⇔ the percentage of missing archive records is greater than `[PeriodCharts] gap_threshold`
+`gaps` ⇔ the percentage of missing archive records is greater than `[Charts] gap_threshold`
 (default `1`, valid range `0..100`), with
 `expected = floor((min(end, generated) - start) / archive_interval)` and `archive_interval`
 = most frequent record `interval` in the span, in seconds.
@@ -222,7 +222,7 @@ Changing `gap_threshold` does not update already-published completed periods; re
 * **Series key** = `<data_binding>/<data_type>/<aggregate_type>/<resolution>`; for `native`
   series `aggregate_type` is `none`. The key contains every parameter that affects the
   computation, so identical series used by several charts are stored once (decision E26:
-  keys derive from `[PeriodCharts]`, not from the raw obs_type).
+  keys derive from `[Charts]`, not from the raw obs_type).
 * Wind direction is aggregated vectorially: `data_type = wind`, `aggregate_type = vecdir`
   (WeeWX `ArchiveTable`/`DailySummaries` `vecdir` on observation `wind`), unit group
   `group_direction`.
@@ -362,17 +362,20 @@ Written only by the backfill/regeneration worker (single writer, under the worke
 * Uploads (FTP/rsync) happen with the next report cycle. A `404` for a referenced file is
   treated as "temporarily unavailable" and retried with backoff.
 
-## 6. Configuration `[PeriodCharts]`
+## 6. Configuration `[Charts]`
 
-New section; `[LiveCharts]` is untouched.
+One section for all views (`live`, `day`, `week`, `month`, `year`). **Breaking change:** the former
+section `[LiveCharts]` is ignored; if it is still present (skin.conf, weewx.conf or a language file),
+a warning is logged once per report. Move its charts into `[Charts]` (`live_chart_items` →
+`chart_items`; Live-only differences become `[[[[live]]]]` overrides, see below).
 
 ```ini
-[PeriodCharts]
-    period_chart_items = outTemp, barometer, rain, outHumidity, wind, windDir
+[Charts]
+    chart_items = outTemp, barometer, rain, outHumidity, wind, windDir
     generate = true             # false: this report only displays data of another report
     generate_history = false    # bundled Bootstrap default: current day + rolling windows only
     data_url = historic_data    # URL of the data root relative to this report's pages (E22)
-    show_daynight = true        # day/week only
+    show_daynight = true        # live/day/week only
     transition_angle = 8
     gap_threshold = 1           # tolerated missing archive records before status "gaps" (%; 0..100)
                                 # Changing it requires: python -m user.historyregen --period all
@@ -387,6 +390,9 @@ New section; `[LiveCharts]` is untouched.
         year = 21600
     [[defaults]]                # view defaults
         line_aggregate_type = avg   # default aggregation for non-native line/scatter series
+        [[[live]]]
+            line = native
+            bar = PT30M             # P1D is not allowed for live
         [[[day]]]
             line = native
             bar = native
@@ -399,10 +405,14 @@ New section; `[LiveCharts]` is untouched.
         [[[year]]]
             line = P1D
             bar = P1D
-    [[outTemp]]                     # chart id
+    [[outTemp]]                     # chart id (not live, day, week, month, year, refresh, defaults)
         showEmpty = true              # optional; default false, keep this chart visible with no plotted data
         # showEmptyStartDate = 2024-03-01  # optional; showEmpty only for periods ending after this day
+        [[[year]]]                  # optional chart-level view section (after the chart's options)
+            show = false            # hide the whole chart in the year view
         [[[outTemp]]]               # series id (unique inside the chart)
+            payload_key = outTemp_F       # Live only: MQTT payload key (dotted path)
+            # convertFunction = "function(value) { return value; }"  # Live only, returns the display unit
             # data_binding = wx_binding   # default: WeeWX default binding
             # obs_type = outTemp           # WeeWX observation type; defaults to series id
             # data_type = outTemp          # legacy alias for obs_type
@@ -415,8 +425,10 @@ New section; `[LiveCharts]` is untouched.
             showAvgMarkLine = true
             lineColor = '#b44242'
             decimals = 1
-            [[[[day]]]]                   # optional per-view override of
-                aggregateInterval = PT5M  # plotType / aggregateType / aggregateInterval
+            [[[[live]]]]                  # optional per-view override of
+                show = false              # show / plotType / aggregateType / aggregateInterval
+            [[[[day]]]]
+                aggregateInterval = PT5M
             [[[[week]]]]
                 plotType = bar            # e.g. bars in the week chart only
                 aggregateType = max       # required for non-native bars
@@ -444,7 +456,7 @@ worker may take a long time on a large archive and use hundreds of megabytes of 
 Display options (`seriesName`, `plotType`, `lineColor`, `lineWidth`, `decimals`, `yAxisIndex`,
 `yAxisMin`, `symbol`, `symbolSize`, `interval`, `minInterval`, `maxInterval`, `splitNumber`,
 `labelFontSize`, `showTooltipValueNone`, `dataReferences`, `showMaxMarkPoint`, `showMinMarkPoint`,
-`showAvgMarkLine`) have the same meaning as in `[LiveCharts]`. `plotType` may also be set per view
+`showAvgMarkLine`, `animation`, `fontSize`) apply to all views. `plotType` may also be set per view
 (`[[[[day]]]] plotType = bar`); it overrides the series `plotType` in that view only and also
 selects that view's default resolution (`line` or `bar`) and the `aggregateType` requirement of bars
 (§6.1). The resolved type is exported per view as `plot_type`. The per-view `show` option defaults
@@ -459,21 +471,22 @@ ending after the start of that day; earlier periods without data stay hidden. An
 logged and ignored.
 For aggregated views, the localized aggregation type is appended to the series label (for example,
 `Outside temperature (Max)`); translations come from `[Texts]` in the selected language file.
-`payload_key`, `convertFunction`
-and MQTT options are Live-only and ignored. Min/max mark points and the avg mark line use the
+`payload_key` and `convertFunction` are only used by the Live view (§8.1). A chart-level view section
+(`[[outTemp]] [[[live]]] show = false`) hides the whole chart in that view; it must follow the
+chart's own options (ConfigObj assigns later scalars to the subsection). Min/max mark points and the avg mark line use the
 server-side statistics (§3.5), not values derived from chart points; a mark point whose time lies
 outside the axis is drawn at the axis edge. They are drawn only for series
 whose values are comparable with the raw record extremes: not for `sum` or `vecdir` aggregations
 and not for direction series. Instead the legend shows the period total (`Σ`, statistic `sum`) of
 `sum` series and the vector mean direction (`Ø`, statistic `vecdir`) of direction series.
-`plotType = scatter` works like Live when `dataReferences` are given: they name series ids of the
+`plotType = scatter` works as follows when `dataReferences` are given: they name series ids of the
 same chart, the series is labelled `<reference label> / <label>`, each point is
 `[end, value, reference values…]` (so `symbolSize` functions can use `data[2]`), points whose
 referenced value at the same bucket end is `0`/`null` are hidden, and the axis tooltip shows
 `<reference value> / <value>`. A scatter series without own references that another series
 references, or any referenced series with `show = false`, is only a data source: it is not drawn,
-has no legend entry and no y axis, but its data is still generated. Unlike Live, a scatter series
-that is neither referenced nor references anything is drawn on its own.
+has no legend entry and no y axis, but its data is still generated. A scatter series that is neither
+referenced nor references anything is drawn on its own.
 
 ### 6.1 Resolution / aggregation priority
 
@@ -481,7 +494,10 @@ that is neither referenced nor references anything is drawn on its own.
 2. series option (`aggregateInterval` / `aggregateType`)
 3. view default (`[[defaults]][[[<view>]]] line|bar`, chosen by the plot type of the view;
    `line_aggregate_type` for line/scatter)
-4. documented fallback: `native` for the day view.
+4. documented fallback: `native` for the live and day views.
+
+For `live`, a `P1D` inherited from the series option falls back to the live view default; an explicit
+`[[[[live]]]] aggregateInterval = P1D` is a configuration error.
 
 * `aggregateInterval` accepts a resolution code or one of the equivalent seconds values
   (300, 600, 900, 1800, 3600, 7200, 10800, 21600; 86400 → `P1D`).
@@ -521,24 +537,59 @@ with `statistics`. Non-native `windDir` series without `aggregateType` use `vecd
 
 ## 8. Additive keys in `weewxData.json`
 
-Added by `jsonengine.py` (Live ignores them; on any error the three keys are omitted and the Live
-data is written unchanged):
+Added by `jsonengine.py` (on any configuration error the keys are omitted; gauges are written
+unchanged):
 
 * `period_charts` – `{"order": [chart ids], "charts": {id: {<chart options>, "series": {id: …}}}}`.
   Each series carries its display options, resolved `data_type` (`obs_type`, legacy `data_type`, else
   series id), `label` (`seriesName`, else
   `[Labels][[Generic]]`, else data type), `obs_group`, `target_unit` and
   `views.<view>` = `{key, observation, data_binding, data_type, aggregate_type, resolution,
-  statistics, obs_group, target_unit}` (`obs_group` of a `vecdir` view is `group_direction`).
+  statistics, show, plot_type, obs_group, target_unit}` for `live`, `day`, `week`, `month`, `year`
+  (`obs_group` of a `vecdir` view is `group_direction`). Each chart carries `views.<view>.show`.
 * `period_config` – `data_url`, `generate`, `generate_history`, `week_start` (0 = Monday … 6 = Sunday),
   `refresh`, `archive_interval`, `show_daynight`, `view_resolutions`, `errors` (configuration
-  errors of `[PeriodCharts]`).
+  errors of `[Charts]`).
 * `period_titles` – `day`, `week`, `month`, `year` formats from `[Units][[TimeFormats]]`
   `period_title_*` (defaults `%x`, `%x`, `%B %Y`, `%Y`). `%x` is replaced server-side by the date
   pattern of the report locale (e.g. `%d.%m.%Y`); the frontend formats the remaining tokens
   `%d %e %m %y %Y %b %B %a %A %%` with `month_names`, `month_abbr`, `day_names`, `day_abbr`
   (localized, days Monday first). The week title is `<first day>–<last day>`, each formatted with
   `week`.
+
+### 8.1 Live view
+
+`live` – the rolling Live window (`[JSONGenerator] timespan` hours) in **database units**:
+
+```json
+{"axis": {"start": 1700000000, "end": 1700086400}, "generated": 1700086410,
+ "observations": {"wx_binding/outTemp": {"data_binding": "wx_binding", "data_type": "outTemp",
+   "unit": "degree_F", "group": "group_temperature", "points": [[start, end, value], …],
+   "extreme_types": ["min", "max"],
+   "extremes": [{"start": dayStart, "end": dayEnd, "min": [value, ts], "max": [value, ts]}, …]}},
+ "sun_events": [[ts, brightness, phase], …]}
+```
+
+* `points` are the native archive records of the window (`end` = `dateTime`, `start` = `end -
+  interval`). Every observation needed by a series visible in `live` is listed once (`wind` and
+  `windDir` series add `windSpeed` and `windDir` of the same binding).
+* `extremes` hold the daily minimum/maximum (from the daily summaries) of each station-local calendar
+  day overlapping the window, only for series with `showMinMarkPoint`/`showMaxMarkPoint`.
+* `sun_events` (format as in the period files, §3) extend 6 h beyond `axis.end`, so the day/night background stays correct while MQTT
+  extends the window.
+
+Frontend (`js/livecore.js`, `js/livecharts.js`): renders through `PeriodChartCore.buildOption` with
+view `live`, so all display options behave as in the period views. MQTT values (`payload_key`; with
+`convertFunction` from the display unit, otherwise from the `[StdConvert] target_unit` system,
+converted back to the database unit) form the provisional record of the running archive interval
+(avg; max for `windGust`; speed-weighted vector mean for `windDir`; sum for `rain` and other sum
+types). Aggregated series are bucketed in the browser on the station-local wall-clock grid of their
+resolution; buckets reaching into the running interval are provisional. Statistics (legend, avg mark
+line) are computed over the window; min/max mark points show one pair per calendar day inside the
+window (markers left of the axis are dropped, not clamped) and today's pair follows MQTT values. The
+window rolls with the newest value or the current time; charts are redrawn at most once per second.
+The tooltip header shows the record end time for native series and the interval for aggregated
+series. The zoom toolbox appears while the pointer is over a chart.
 
 UI texts (tab labels, `Current`, `Today`, `rolling`, state messages) are `[Texts]` keys of the
 language files rendered into `index.html`; languages without them fall back to the English key.
@@ -597,7 +648,7 @@ points are placed at the bucket end; lines are interrupted where consecutive poi
 (archive gaps, `null` values). Bars are drawn from `start` to `end` of each bucket, so DST days and
 calendar days keep their real width; provisional buckets are drawn lighter. The axis tooltip shows,
 for the hovered time `t`, every series' bucket with `start < t ≤ end`, its interval bounds and
-"provisional" for provisional values. Day/night backgrounds are drawn from `sun_events` (day/week
+"provisional" for provisional values. Day/night backgrounds are drawn from `sun_events` (live/day/week
 only). Values are converted with `units.js`; a missing conversion function keeps the database
 unit and logs a console note. Legend selections are kept when the same view is refreshed.
 Time axis labels drill down one level: year labels open the calendar month (`#month/<YYYYMM>`),
