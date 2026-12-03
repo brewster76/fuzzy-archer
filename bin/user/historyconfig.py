@@ -208,16 +208,19 @@ class ChartsConfig(object):
         log.error(message)
         self.errors.append(message)
 
-    def _resolve_chart(self, chart_id, chart_section):
-        options = {k: v for k, v in chart_section.items() if not isinstance(v, dict)}
+    def _normalize_show_empty_start_date(self, options, location):
         start_date = options.get('showEmptyStartDate')
         if start_date is not None:
             try:
                 options['showEmptyStartDate'] = datetime.date.fromisoformat(str(start_date).strip()).isoformat()
             except ValueError:
-                self._error("[Charts] [[%s]]: showEmptyStartDate '%s' is not a date (YYYY-MM-DD), "
-                            "ignored" % (chart_id, start_date))
+                self._error("[Charts] %s: showEmptyStartDate '%s' is not a date (YYYY-MM-DD), "
+                            "ignored" % (location, start_date))
                 del options['showEmptyStartDate']
+
+    def _resolve_chart(self, chart_id, chart_section):
+        options = {k: v for k, v in chart_section.items() if not isinstance(v, dict)}
+        self._normalize_show_empty_start_date(options, "[[%s]]" % chart_id)
         views = {}
         series = []
         for series_id, series_section in chart_section.items():
@@ -277,6 +280,7 @@ class ChartsConfig(object):
 
     def _resolve_series(self, chart_id, series_id, section):
         options = {k: v for k, v in section.items() if not isinstance(v, dict)}
+        self._normalize_show_empty_start_date(options, "[[%s]] [[[%s]]]" % (chart_id, series_id))
         binding = str(section.get('data_binding') or self.default_binding).strip()
         data_type = str(section.get('obs_type') or section.get('data_type') or series_id).strip()
         plot_type = self._plot_type(section.get('plotType'), 'line')
@@ -343,7 +347,7 @@ class ChartsConfig(object):
                                                                  resolution, aggregate_type)
         statistics = explicit_statistics if explicit_statistics is not None \
             else default_statistics(aggregate_type, effective_type)
-        show = as_bool(view_section.get('show'), True)
+        show = as_bool(view_section.get('show', section.get('show')), True)
         return ViewSeries(binding, effective_type, aggregate_type, resolution, statistics, show, plot_type)
 
     def _resolve_aggregate(self, view, data_type, plot_type, resolution, aggregate_type):

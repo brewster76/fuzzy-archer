@@ -123,6 +123,7 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         unit_systems = {'US': weewx.units.USUnits, 'METRIC': weewx.units.MetricUnits, 'METRICWX': weewx.units.MetricWXUnits}
         source_unit_system = self.config_dict['StdConvert']['target_unit']
 
+        self.frontend_data['lastGoodStamp'] = self.lastGoodStamp
         self.frontend_data['config'] = self.json_dict
         self.frontend_data['config']['archive_interval'] = self.config_dict['StdArchive']['archive_interval']
         self.frontend_data['config']['station_timezone'] = self.get_station_timezone()

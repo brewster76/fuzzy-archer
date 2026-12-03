@@ -6,8 +6,13 @@ let weewxDataUrl = "weewxData.json?t=";
 let stationInfoDataUrl = "reportData.json?t=";
 let tsJsonUrl = "ts.json?t=";
 let gauges = {};
+// browser time of the last archive record found in ts.json (gates the ts.json checks)
 let lastAsyncReloadTimestamp = Date.now();
-let lastGoodStamp = lastAsyncReloadTimestamp;
+// archive record (ms) of the loaded weewxData.json / reportData.json and the newest one announced by ts.json
+let lastGoodStamp = 0;
+let reportStamp = 0;
+let announcedStamp = 0;
+let lastMqttTimestamp = 0;
 let archiveIntervalSeconds;
 let lang;
 let eChartsLocale;
@@ -18,8 +23,18 @@ let liveData = [];
 let mqttClients = [];
 let tsCheckInFlight = false;
 let tsCheckFailedAt = 0;
+let lastTsCheckAt = 0;
+let weewxReloadInFlight = false;
+let reportReloadInFlight = false;
+let reloadRetryTimer = null;
+let reloadFailures = 0;
+let initialLoadTimer = null;
+let initialLoadFailures = 0;
 const TS_TIMEOUT_MS = 3000;
 const TS_RETRY_MS = 15000;
+const RELOAD_RETRY_MS = 15000;
+const FORCED_CHECK_MIN_GAP_MS = 10000;
+const MAX_INITIAL_RETRY_MS = 300000;
 
 /**
  * GET + JSON with timeout. Rejects with a descriptive Error on HTTP errors, network errors,
@@ -46,13 +61,38 @@ async function fetchJson(url, timeoutMs, cacheMode) {
     }
 }
 
-fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
+/** Archive record (ms) of a weewxData.json / reportData.json, null if the file has none (older server). */
+function dataStamp(data) {
+    let stamp = Number(data && data.lastGoodStamp);
+    if (Number.isFinite(stamp) && stamp > 0) {
+        return stamp * 1000;
+    }
+    let liveEnd = Number(data && data.live && data.live.axis ? data.live.axis.end : NaN);
+    return Number.isFinite(liveEnd) && liveEnd > 0 ? liveEnd * 1000 : null;
+}
+
+/** Loads weewxData.json once; retried with growing delay until it succeeds. */
+function initialLoad() {
+    initialLoadTimer = null;
+    fetchJson(weewxDataUrl + Date.now()).then(initWeewxData).catch(function (err) {
+        console.error("Loading weewxData.json failed:", err);
+        let delay = Math.min(TS_RETRY_MS * Math.pow(2, initialLoadFailures++), MAX_INITIAL_RETRY_MS);
+        initialLoadTimer = setTimeout(initialLoad, delay);
+    });
+}
+
+function initWeewxData(serverData) {
     weewxData = serverData;
     archiveIntervalSeconds = Number(weewxData.config.archive_interval);
     stationTimezone = weewxData.config.station_timezone === undefined ? "local" : weewxData.config.station_timezone;
     lang = locale.split("_")[0];
     eChartsLocale = lang.toUpperCase();
     maxAgeHoursMS = weewxData.config.timespan * 3600000;
+    let now = Date.now();
+    lastGoodStamp = dataStamp(weewxData) || now;
+    announcedStamp = lastGoodStamp;
+    // the next record is due one archive interval after the loaded one, not after the page load
+    lastAsyncReloadTimestamp = Math.min(now, Math.max(lastGoodStamp, now - archiveIntervalSeconds * 1000));
 
     if (weewxData.config.MQTT !== undefined && weewxData.config.MQTT.connections !== undefined) {
         for (let connectionId of Object.keys(weewxData.config.MQTT.connections)) {
@@ -114,11 +154,11 @@ fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
                     timestamp = Date.now();
                 }
                 checkAsyncReload();
+                clearStaleLiveData();
                 liveData.push([timestamp, jPayload]);
                 updateGaugesAndCharts(timestamp, jPayload);
-
-                let lastUpdate = document.getElementById("lastUpdate");
-                lastUpdate.innerHTML = formatDateTime(new Date(timestamp), stationTimezone);
+                lastMqttTimestamp = Math.max(lastMqttTimestamp, timestamp);
+                showLastUpdate();
             });
         }
     }
@@ -126,9 +166,12 @@ fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
         loadGauges();
     }
     loadLiveCharts();
-}).catch(err => {
-    console.error("Loading weewxData.json failed:", err);
-});
+    showLastUpdate();
+    // the page may be older or newer than weewxData.json: bring the station info to the loaded record
+    reloadReportData();
+}
+
+initialLoad();
 
 // close MQTT connections when the page is left; reconnect if restored from the back/forward cache
 window.addEventListener("pagehide", function () {
@@ -141,7 +184,21 @@ window.addEventListener("pageshow", function (event) {
         for (let client of mqttClients) {
             client.reconnect();
         }
+        checkAsyncReload(true);
     }
+});
+document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) {
+        checkAsyncReload(true);
+    }
+});
+window.addEventListener("online", function () {
+    if (weewxData === undefined && initialLoadTimer !== null) {
+        clearTimeout(initialLoadTimer);
+        initialLoad();
+        return;
+    }
+    checkAsyncReload(true);
 });
 
 setInterval(checkAsyncReload, 60000);
@@ -166,15 +223,27 @@ function loadLiveCharts() {
     }
 }
 
+/** Drops buffered MQTT values covered by the loaded weewxData.json or older than the Live window. */
 function clearStaleLiveData() {
+    let oldest = maxAgeHoursMS > 0 ? Math.max(lastGoodStamp, Date.now() - maxAgeHoursMS) : lastGoodStamp;
     let index = 0;
     for (let entry of liveData) {
-        if (entry[0] > lastGoodStamp) {
+        if (entry[0] > oldest) {
             break;
         }
         index++;
     }
-    liveData = liveData.slice(index);
+    if (index > 0) {
+        liveData = liveData.slice(index);
+    }
+}
+
+function showLastUpdate() {
+    let ms = Math.max(lastGoodStamp, lastMqttTimestamp);
+    let lastUpdate = document.getElementById("lastUpdate");
+    if (lastUpdate !== null && ms > 0) {
+        lastUpdate.innerHTML = formatDateTime(new Date(ms), stationTimezone);
+    }
 }
 
 function setGaugeValue(gauge, value, timestamp) {
@@ -376,24 +445,32 @@ function formatLuxon(timestamp, timezone, format) {
  * Checks ts.json (tiny, never cached) for a newer archive record and reloads the report data.
  * Never blocks rendering: one request at a time, 3 s timeout, failures only delay the next check
  * (60 s interval / next MQTT message, at the earliest TS_RETRY_MS later).
+ * force: check even if the next record is not due yet (page shown again, back online).
  */
-function checkAsyncReload() {
+function checkAsyncReload(force) {
     if (weewxData === undefined || !archiveIntervalSeconds) {
         return;
     }
-    log_debug(`async reload due in ${Math.round(archiveIntervalSeconds - (Date.now() - lastAsyncReloadTimestamp) / 1000)} seconds.`);
-    if ((Date.now() - lastAsyncReloadTimestamp) <= archiveIntervalSeconds * 1000
-            || tsCheckInFlight || Date.now() - tsCheckFailedAt < TS_RETRY_MS) {
+    let now = Date.now();
+    log_debug(`async reload due in ${Math.round(archiveIntervalSeconds - (now - lastAsyncReloadTimestamp) / 1000)} seconds.`);
+    let due = now - lastAsyncReloadTimestamp > archiveIntervalSeconds * 1000;
+    if ((!due && !(force === true && now - lastTsCheckAt >= FORCED_CHECK_MIN_GAP_MS))
+            || tsCheckInFlight || now - tsCheckFailedAt < TS_RETRY_MS) {
         return;
     }
     tsCheckInFlight = true;
+    lastTsCheckAt = now;
     fetchJson(tsJsonUrl + Date.now(), TS_TIMEOUT_MS).then(function (serverData) {
-        let newLastGoodStamp = Number.parseInt(serverData && serverData.lastGoodStamp) * 1000;
-        if (newLastGoodStamp > lastGoodStamp) {
-            lastGoodStamp = newLastGoodStamp;
-            asyncReloadWeewxData();
-            asyncReloadReportData();
-            lastAsyncReloadTimestamp = Date.now();
+        let stamp = Number.parseInt(serverData && serverData.lastGoodStamp) * 1000;
+        if (stamp > announcedStamp) {
+            announcedStamp = stamp;
+            let checked = Date.now();
+            // next check one archive interval after this record (clamped against clock skew)
+            lastAsyncReloadTimestamp = Math.min(checked, Math.max(stamp, checked - archiveIntervalSeconds * 1000));
+            reloadFailures = 0;
+            clearTimeout(reloadRetryTimer);
+            reloadRetryTimer = null;
+            reloadPending();
         }
     }).catch(function (err) {
         tsCheckFailedAt = Date.now();
@@ -404,30 +481,90 @@ function checkAsyncReload() {
     });
 }
 
-function asyncReloadWeewxData() {
+/** Reloads every file that is older than the record announced by ts.json. */
+function reloadPending() {
+    if (lastGoodStamp < announcedStamp) {
+        reloadWeewxData();
+    }
+    if (reportStamp < announcedStamp) {
+        reloadReportData();
+    }
+}
+
+/**
+ * A reload failed or returned an older file (e.g. ts.json written / uploaded before the other files):
+ * retry with growing delay, at most one archive interval, until the announced record is loaded.
+ */
+function afterReload() {
+    if (weewxReloadInFlight || reportReloadInFlight) {
+        return;
+    }
+    if (lastGoodStamp >= announcedStamp && reportStamp >= announcedStamp) {
+        reloadFailures = 0;
+        return;
+    }
+    if (reloadRetryTimer === null) {
+        let delay = Math.min(RELOAD_RETRY_MS * Math.pow(2, reloadFailures++), archiveIntervalSeconds * 1000);
+        reloadRetryTimer = setTimeout(function () {
+            reloadRetryTimer = null;
+            reloadPending();
+        }, delay);
+    }
+}
+
+function reloadWeewxData() {
+    if (weewxReloadInFlight) {
+        return;
+    }
+    weewxReloadInFlight = true;
     fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
+        // without a stamp (older server) the file is taken as the announced record
+        let stamp = dataStamp(serverData) || announcedStamp;
+        if (stamp <= lastGoodStamp) {
+            log_debug("weewxData.json is not newer than the loaded data, retrying later");
+            return;
+        }
         weewxData = serverData;
-        loadGauges();
+        lastGoodStamp = stamp;
+        if (typeof loadGauges === "function") {
+            loadGauges();
+        }
         loadLiveCharts();
         appendLiveData();
-        let date = new Date(lastGoodStamp);
-        let lastUpdate = document.getElementById("lastUpdate");
-        lastUpdate.innerHTML = formatDateTime(date, stationTimezone);
+        showLastUpdate();
     }).catch(function (err) {
         console.warn("Reloading weewxData.json failed:", err);
+    }).finally(function () {
+        weewxReloadInFlight = false;
+        afterReload();
     });
 }
 
-function asyncReloadReportData() {
+function reloadReportData() {
+    if (reportReloadInFlight) {
+        return;
+    }
+    reportReloadInFlight = true;
     fetchJson(stationInfoDataUrl + Date.now()).then(function (reportData) {
-        for (let aFunction of updateFunctions) {
-            aFunction(reportData);
+        let stamp = dataStamp(reportData) || announcedStamp;
+        if (stamp <= reportStamp) {
+            log_debug("reportData.json is not newer than the loaded data, retrying later");
+            return;
+        }
+        reportStamp = stamp;
+        if (typeof updateFunctions !== "undefined") {
+            for (let aFunction of updateFunctions) {
+                aFunction(reportData);
+            }
+            refreshStationInfoRows();
         }
     }).catch(function (err) {
         console.warn("Reloading reportData.json failed:", err);
+    }).finally(function () {
+        reportReloadInFlight = false;
+        afterReload();
     });
 }
-
 function appendLiveData() {
     clearStaleLiveData();
     for (let dataItem of liveData) {
@@ -459,6 +596,41 @@ function log_debug(message) {
 function setInnerHTML(element, value) {
     if (element !== null && element !== undefined && value !== null && value !== undefined) {
         element.innerHTML = value;
+    }
+}
+
+// Shows a station info value, or hides every element tagged data-station-info-for=id if it is not valid.
+function setStationInfoValue(id, value) {
+    let element = document.getElementById(id);
+    if (element === null) {
+        return;
+    }
+    let valid = value !== null && value !== undefined && String(value).trim() !== "";
+    if (valid) {
+        element.innerHTML = value;
+    }
+    for (let item of document.querySelectorAll('[data-station-info-for="' + id + '"]')) {
+        item.classList.toggle("d-none", !valid);
+    }
+}
+
+// Hides station info rows whose values are all hidden.
+function refreshStationInfoRows() {
+    for (let row of document.querySelectorAll("[data-station-info-row]")) {
+        let items = row.querySelectorAll("[data-station-info-for]");
+        if (items.length === 0) {
+            continue;
+        }
+        row.classList.remove("d-none");
+        let anyVisible = Array.from(items).some(function (item) {
+            for (let node = item; node !== null && node !== row; node = node.parentElement) {
+                if (node.classList.contains("d-none")) {
+                    return false;
+                }
+            }
+            return true;
+        });
+        row.classList.toggle("d-none", !anyVisible);
     }
 }
 

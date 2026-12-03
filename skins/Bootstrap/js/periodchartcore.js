@@ -347,19 +347,31 @@
         return span.end * 1000 > startMs;
     }
 
+    /**
+     * Series option showEmpty / showEmptyStartDate: keep a series without data visible.
+     * A series without its own showEmpty inherits both options from the chart.
+     */
+    function seriesShowEmpty(seriesOptions, chartConfig, data, env) {
+        let own = seriesOptions && seriesOptions.showEmpty !== undefined && seriesOptions.showEmpty !== null
+            && seriesOptions.showEmpty !== "";
+        return showEmpty(own ? seriesOptions : chartConfig, data, env);
+    }
+
+    /** True when the series has a plotted (non-null) value; scatter points nulled by references do not count. */
+    function seriesHasData(series, all) {
+        if (series.plotType === "scatter") {
+            return scatterData(series, all).some(function (point) {
+                return Number.isFinite(point[1]);
+            });
+        }
+        return series.points.some(function (point) {
+            return Number.isFinite(point.value);
+        });
+    }
+
     function hasData(prepared) {
         return prepared.some(function (series) {
-            if (series.referenceOnly) {
-                return false;
-            }
-            if (series.plotType === "scatter") {
-                return scatterData(series, prepared).some(function (point) {
-                    return Number.isFinite(point[1]);
-                });
-            }
-            return series.points.some(function (point) {
-                return Number.isFinite(point.value);
-            });
+            return !series.referenceOnly && seriesHasData(series, prepared);
         });
     }
 
@@ -664,6 +676,24 @@
         return result;
     }
 
+    /** Removes y axes whose series are all hidden as empty; later axes of `shown` move down. */
+    function compactYAxes(drawn, shown) {
+        let removed = [];
+        for (let s of drawn) {
+            let index = s.yAxisIndex;
+            if (removed.indexOf(index) < 0 && !shown.some(function (v) { return v.yAxisIndex === index; })) {
+                removed.push(index);
+            }
+        }
+        if (removed.length === 0) {
+            return;
+        }
+        for (let s of shown) {
+            let index = s.yAxisIndex;
+            s.yAxisIndex = index - removed.filter(function (r) { return r < index; }).length;
+        }
+    }
+
     function colorModifier(extent) {
         return Math.round(NIGHT_MODIFIER * Math.max(0, Math.min(1, extent))).toString(16).padStart(2, "0");
     }
@@ -786,7 +816,13 @@
         let data = ctx.data;
         let chartOptions = effectiveChart(ctx.chartConfig, ctx.view);
         let all = prepareSeries(chartOptions, data, ctx.view, env);
-        let prepared = all.filter(function (s) { return !s.referenceOnly; });
+        let drawn = all.filter(function (s) { return !s.referenceOnly; });
+        // series without plotted values in the loaded period / live window are hidden (option showEmpty)
+        for (let s of drawn) {
+            s.empty = !seriesHasData(s, all) && !seriesShowEmpty(s.options, chartOptions, data, env);
+        }
+        let prepared = drawn.filter(function (s) { return !s.empty; });
+        compactYAxes(drawn, prepared);
         let hover = markerHover(prepared, env);
         let axisSpan = data.axis || data.period_span;
         let axis = {startMs: axisSpan.start * 1000, endMs: axisSpan.end * 1000};
@@ -870,7 +906,9 @@
         effectiveChart: effectiveChart,
         prepareSeries: prepareSeries,
         hasData: hasData,
+        seriesHasData: seriesHasData,
         showEmpty: showEmpty,
+        seriesShowEmpty: seriesShowEmpty,
         lineData: lineData,
         scatterData: scatterData,
         barRenderer: barRenderer,

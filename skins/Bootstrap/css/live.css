@@ -142,6 +142,10 @@ thead.table-light th {
   font-size: smaller;
 }
 
+.stationInfoRainItem:not(.d-none) ~ .stationInfoRainItem {
+  margin-top: 0.5rem;
+}
+
 td.month, td.head, td.year, td.noaa, th.month, th.head, th.year, th.noaa {
   color: #555;
   padding: 2px;

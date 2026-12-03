@@ -28,6 +28,7 @@ Check out the preconfigured skin.conf [HistoryReport] Section
 """
 
 from datetime import datetime
+import json
 import time
 import logging
 import os.path
@@ -468,6 +469,41 @@ class MyXSearch(SearchList):
 
 
 class FormatCell(SearchList):
+    @staticmethod
+    def station_info_value(value, has_data=True, long_form=False):
+        """Formatted station info value, or None if no valid value can be determined."""
+        if not has_data or value is None:
+            return None
+        try:
+            if isinstance(value, weewx.units.ValueHelper):
+                if not value.has_data():
+                    return None
+                raw = value.raw
+                if isinstance(raw, float) and not math.isfinite(raw):
+                    return None
+                text = value.long_form() if long_form else value.toString()
+            else:
+                if isinstance(value, float) and not math.isfinite(value):
+                    return None
+                text = str(value)
+        except (AttributeError, KeyError, TypeError, ValueError, weewx.UnknownType):
+            return None
+        text = text.strip()
+        return text if text else None
+
+    def station_info_json(self, value, has_data=True, long_form=False):
+        """JSON literal of a station info value, null if no valid value can be determined."""
+        text = self.station_info_value(value, has_data, long_form)
+        return 'null' if text is None else json.dumps(text, ensure_ascii=False)
+
+    @staticmethod
+    def station_info_class(*values):
+        """CSS class hiding a station info element when none of its values (or lists of values) is valid."""
+        flat = []
+        for value in values:
+            flat.extend(value if isinstance(value, (list, tuple)) else [value])
+        return '' if any(v is not None for v in flat) else 'd-none'
+
     def format_cell(self, value, table_settings, summary=False):
 
         background_color = "#ffffff"

@@ -330,6 +330,69 @@ test("hasData ignores null values and counts zero as data", () => {
     assert.strictEqual(cc.hasData([{plotType: "scatter", points: [{end: 1, value: null}], options: {}}]), false);
 });
 
+const emptySeriesConfig = (extra, chartExtra) => Object.assign({series: {
+        temp: {label: "Temp", views: {day: view("wx/t/none/native", "wx/t", null, "native", "group_temperature", "degree_C"),
+            live: view("wx/t/none/native", "wx/t", null, "native", "group_temperature", "degree_C")}},
+        rain: Object.assign({label: "Rain", plotType: "bar", yAxisIndex: "1",
+            views: {day: view("wx/r/sum/PT1H", "wx/r", "sum", "PT1H", "group_rain", "mm"),
+                live: view("wx/r/sum/PT1H", "wx/r", "sum", "PT1H", "group_rain", "mm")}}, extra || {}),
+        speed: {label: "Speed", yAxisIndex: "2",
+            views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour"),
+                live: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
+    }}, chartExtra || {});
+const emptySeriesData = () => file({series: {
+        "wx/t/none/native": {unit: "degree_C", group: "group_temperature", points: [[0, 300, 5]]},
+        "wx/r/sum/PT1H": {unit: "mm", group: "group_rain", points: [[0, 3600, null]]},
+        "wx/s/none/native": {unit: "km_per_hour", group: "group_speed", points: [[0, 300, 0]]},
+    }, observations: {}});
+const drawnIds = (option) => option.series.filter((s) => s.id !== cc.DAY_NIGHT).map((s) => s.id);
+
+test("period views hide series without non-null values together with their y axis", () => {
+    const option = cc.buildOption({view: "day", data: emptySeriesData(), chartConfig: emptySeriesConfig(), env: env}).option;
+    assert.deepStrictEqual(drawnIds(option), ["temp", "speed"]);
+    assert.deepStrictEqual(option.legend.data.map((l) => l.name), ["Temp", "Speed"]);
+    assert.strictEqual(option.yAxis.length, 2);
+    assert.strictEqual(option.series.find((s) => s.id === "speed").yAxisIndex, 1);
+    assert.strictEqual(option.yAxis[1].name, " km/h");
+});
+
+test("Live hides empty series as the period views do", () => {
+    const option = cc.buildOption({view: "live", data: emptySeriesData(), chartConfig: emptySeriesConfig(), env: env}).option;
+    assert.deepStrictEqual(drawnIds(option), ["temp", "speed"]);
+    assert.deepStrictEqual(option.legend.data.map((l) => l.name), ["Temp", "Speed"]);
+    assert.strictEqual(option.yAxis.length, 2);
+    const kept = cc.buildOption({view: "live", data: emptySeriesData(),
+        chartConfig: emptySeriesConfig({showEmpty: "true"}), env: env}).option;
+    assert.deepStrictEqual(drawnIds(kept), ["temp", "rain", "speed"]);
+});
+
+test("series showEmpty keeps an empty series, inherited from the chart unless set on the series", () => {
+    const dayStartEnv = Object.assign({}, env, {dayStartMs: (text) => text === "1970-01-01" ? 0 : 5000000});
+    const build = (extra, chartExtra) => drawnIds(cc.buildOption({view: "day", data: emptySeriesData(),
+        chartConfig: emptySeriesConfig(extra, chartExtra), env: dayStartEnv}).option);
+    assert.deepStrictEqual(build({showEmpty: "true"}), ["temp", "rain", "speed"]);
+    assert.deepStrictEqual(build({showEmpty: "true", showEmptyStartDate: "1970-01-01"}), ["temp", "rain", "speed"]);
+    assert.deepStrictEqual(build({showEmpty: "true", showEmptyStartDate: "2026-01-01"}), ["temp", "speed"]);
+    assert.deepStrictEqual(build({}, {showEmpty: "true"}), ["temp", "rain", "speed"]);
+    assert.deepStrictEqual(build({}, {showEmpty: "true", showEmptyStartDate: "2026-01-01"}), ["temp", "speed"]);
+    assert.deepStrictEqual(build({showEmpty: "false"}, {showEmpty: "true"}), ["temp", "speed"]);
+});
+
+test("a scatter series whose points are all nulled by its references counts as empty", () => {
+    const config = {series: {
+            speed: {label: "Speed", views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
+            dir: {label: "Dir", plotType: "scatter", dataReferences: "speed",
+                views: {day: view("wx/d/none/native", "wx/d", null, "native", "group_direction", "degree_compass")}},
+        }};
+    const data = file({series: {
+            "wx/s/none/native": {unit: "km_per_hour", group: "group_speed", points: [[0, 300, 0]]},
+            "wx/d/none/native": {unit: "degree_compass", group: "group_direction", points: [[0, 300, 90]]},
+        }, observations: {}});
+    const built = cc.buildOption({view: "day", data: data, chartConfig: config, env: env});
+    assert.deepStrictEqual(drawnIds(built.option), ["speed"]);
+    assert.strictEqual(built.series.find((s) => s.id === "dir").empty, true);
+});
+
 test("missing unit conversion keeps the database unit and its label", () => {
     const noConv = Object.assign({}, env, {canConvert: (from, to) => !(from === "degree_F" && to === "degree_C")});
     const [temp] = cc.prepareSeries(chartConfig.temp, file(), "day", noConv);

@@ -37,6 +37,7 @@ class BootstrapInstaller(setup.ExtensionInstaller):
              'skins/Bootstrap/uptime.html.inc',
              'skins/Bootstrap/reportData.json.tmpl',
              'skins/Bootstrap/rain.html.inc',
+             'skins/Bootstrap/snowdepth.html.inc',
              'skins/Bootstrap/stationInfo.json.inc',
              'skins/Bootstrap/skin.conf']),
            ('skins/Bootstrap/NOAA',

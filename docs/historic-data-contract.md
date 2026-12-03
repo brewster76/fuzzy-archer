@@ -420,6 +420,9 @@ a warning is logged once per report. Move its charts into `[Charts]` (`live_char
             # aggregateType = avg         # explicit aggregation (required for non-native bars)
             # aggregateInterval = PT15M   # explicit resolution for all views
             # statistics = min, max, avg  # default: see 6.2
+            # show = false                # hide the series in all views (default true; views override)
+            # showEmpty = true            # period views: keep this series visible without values
+            # showEmptyStartDate = 2024-03-01  # optional; default: inherited from the chart
             showMaxMarkPoint = true
             showMinMarkPoint = true
             showAvgMarkLine = true
@@ -459,8 +462,10 @@ Display options (`seriesName`, `plotType`, `lineColor`, `lineWidth`, `decimals`,
 `showAvgMarkLine`, `animation`, `fontSize`) apply to all views. `plotType` may also be set per view
 (`[[[[day]]]] plotType = bar`); it overrides the series `plotType` in that view only and also
 selects that view's default resolution (`line` or `bar`) and the `aggregateType` requirement of bars
-(§6.1). The resolved type is exported per view as `plot_type`. The per-view `show` option defaults
-to `true`; set it to `false` to omit a series from that period's chart. Hidden series are also
+(§6.1). The resolved type is exported per view as `plot_type`. The series-level `show` option
+(`[[[outTemp]]] show = false`) defaults to `true` and hides the series in all views; the per-view
+`show` option inherits it and overrides it for that view (`[[[[week]]]] show = true`). Set `show = false`
+to omit a series from that period's chart. Hidden series are also
 excluded from that view's generated data unless another visible series needs the same data.
 Period charts are hidden when none of their visible series has a non-null data point in the selected
 view. Set the chart-level `showEmpty = true` option to keep a chart visible even when it has no
@@ -469,6 +474,13 @@ plotted data; it defaults to `false`. This option belongs directly under the cha
 (`YYYY-MM-DD`, station time, e.g. the day a sensor was installed) limits `showEmpty` to periods
 ending after the start of that day; earlier periods without data stay hidden. An invalid date is
 logged and ignored.
+In all views (including Live, where the rolling window counts and a series reappears with its first
+value), a series is hidden when it has no non-null value in the loaded
+period (SQL `NULL` only; `0` counts as a value). Scatter points hidden because a `dataReferences`
+value is `0` or missing do not count as values. A y axis is removed when all its series are hidden,
+and the following axes move down. Set `showEmpty = true` (and optionally `showEmptyStartDate`, same
+semantics as above) on a series to keep it visible without data. A series without its own
+`showEmpty` inherits `showEmpty` and `showEmptyStartDate` from its chart.
 For aggregated views, the localized aggregation type is appended to the series label (for example,
 `Outside temperature (Max)`); translations come from `[Texts]` in the selected language file.
 `payload_key` and `convertFunction` are only used by the Live view (§8.1). A chart-level view section

@@ -1,4 +1,7 @@
 {
+#set $stamp = $current.dateTime.raw
+## archive record of this report run: the browser reloads until it gets the record announced by ts.json
+"lastGoodStamp": #if $stamp is None then 'null' else int($stamp)#,
 #set $count = 0
 #set $includes = $to_list($JSONGenerator['ReportData'].get('includes', ['stationInfo.json.inc']))
 #for $include in $includes

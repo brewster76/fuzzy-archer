@@ -36,7 +36,7 @@
     #if len($StationInfo.get('station_info_items')) > 0
     <!-- Station info -->
     <div class="row mx-1">
-        #set $station_info_items = $to_list($StationInfo.get('station_info_items', ['location', 'sunRiseSet', 'moonphase', 'rain', 'uptime']))
+        #set $station_info_items = $to_list($StationInfo.get('station_info_items', ['location', 'sunRiseSet', 'moonphase', 'rain', 'snowdepth', 'uptime']))
         #for $station_info_item in $station_info_items
         #include $station_info_item + ".html.inc"
         #end for

@@ -129,11 +129,25 @@ const PeriodCharts = (function () {
             return null;
         }
         let chart = echarts.init(element, null, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
-        entry = {chart: chart, data: null, view: null, visible: false, hover: null, labelValues: [], linkHover: null};
+        entry = {chart: chart, element: element, data: null, view: null, visible: false, hover: null, hovered: false,
+            labelValues: [], linkHover: null};
         instances[chartId] = entry;
         bindMarkerHover(entry);
         bindAxisLinks(entry);
+        bindToolbox(entry);
         return entry;
+    }
+
+    /** The toolbox (zoom) is only shown while the pointer is over the chart, like in the Live view. */
+    function bindToolbox(entry) {
+        let toggle = function (show) {
+            entry.hovered = show;
+            if (!entry.chart.isDisposed() && entry.visible) {
+                entry.chart.setOption({toolbox: {show: show}});
+            }
+        };
+        entry.element.addEventListener("mouseenter", function () { toggle(true); });
+        entry.element.addEventListener("mouseleave", function () { toggle(false); });
     }
 
     function store() {
@@ -278,6 +292,7 @@ const PeriodCharts = (function () {
                     data: event.data,
                     chartConfig: chartConfig,
                     env: env(view),
+                    toolbox: entry !== undefined && entry.hovered === true,
                     legendSelected: keepLegend,
                 });
                 let visible = chartCore.showEmpty(chartConfig, event.data, env(view)) || chartCore.hasData(built.series);

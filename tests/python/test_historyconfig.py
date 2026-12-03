@@ -237,6 +237,31 @@ def test_show_empty_start_date_is_validated():
     assert 'showEmptyStartDate' not in c.charts[1].options
     assert any('showEmptyStartDate' in e for e in c.errors)
 
+
+def test_series_show_empty_start_date_is_validated():
+    section = {'chart_items': ['a'],
+               'a': {'outTemp': {'showEmpty': 'true', 'showEmptyStartDate': ' 2024-03-01 '},
+                     'dewpoint': {'showEmpty': 'true', 'showEmptyStartDate': '01.03.2024'}}}
+    c = ChartsConfig(section, 'wx_binding')
+    series = {s.series_id: s for s in c.charts[0].series}
+    assert series['outTemp'].options['showEmptyStartDate'] == '2024-03-01'
+    assert 'showEmptyStartDate' not in series['dewpoint'].options
+    assert any('[[a]] [[[dewpoint]]]: showEmptyStartDate' in e for e in c.errors)
+
+
+def test_series_show_is_inherited_by_views_and_overridden_per_view():
+    section = {'chart_items': ['a'],
+               'a': {'pm1_0': {'show': 'false', 'week': {'show': 'true'}},
+                     'pm2_5': {'day': {'show': 'false'}}}}
+    c = ChartsConfig(section, 'wx_binding')
+    series = {s.series_id: s for s in c.charts[0].series}
+    assert {v: series['pm1_0'].views[v].show for v in ('live', 'day', 'week', 'month', 'year')} == \
+        {'live': False, 'day': False, 'week': True, 'month': False, 'year': False}
+    assert {v: series['pm2_5'].views[v].show for v in ('live', 'day', 'week', 'month', 'year')} == \
+        {'live': True, 'day': False, 'week': True, 'month': True, 'year': True}
+    frontend = c.to_frontend()['charts']['a']['series']['pm1_0']['views']
+    assert frontend['day']['show'] is False and frontend['week']['show'] is True
+
 def test_live_view_defaults_chart_views_and_live_observations():
     from user.historyconfig import ChartsConfig
     section = {
