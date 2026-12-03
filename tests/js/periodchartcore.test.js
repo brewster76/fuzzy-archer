@@ -205,8 +205,14 @@ test("bars span start..end, are clipped and provisional bars are lighter", () =>
     const api = {value: (i) => values[i], coord: ([x, y]) => [x / 10000, 100 - y]};
     const shape = render({coordSys: {}}, api);
     assert.strictEqual(shape.type, "rect");
-    assert.strictEqual(shape.shape.x, 0.5);
-    assert.strictEqual(shape.shape.width, 359);
+    assert.strictEqual(shape.shape.x, 0);
+    assert.strictEqual(shape.shape.width, 360);
+    // adjacent bars share their edge (no gap), edges are rounded to whole pixels
+    values[0] = 3600000; values[1] = 7255000;
+    const next = render({coordSys: {}}, api);
+    assert.strictEqual(next.shape.x, 360);
+    assert.strictEqual(next.shape.width, 366);
+    values[0] = 0; values[1] = 3600000;
     assert.ok(Math.abs(shape.shape.height - 25.4) < 1e-9);
     assert.ok(shape.style.opacity < 1);
     values[2] = NaN;

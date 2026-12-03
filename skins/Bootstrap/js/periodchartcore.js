@@ -383,12 +383,9 @@
             }
             let start = api.coord([api.value(0), value]);
             let end = api.coord([api.value(1), 0]);
-            let x = Math.min(start[0], end[0]);
-            let width = Math.abs(end[0] - start[0]);
-            if (width > 3) {
-                x += 0.5;
-                width -= 1;
-            }
+            // adjacent bars touch; edges on whole pixels avoid anti-aliased seams between them
+            let x = Math.round(Math.min(start[0], end[0]));
+            let width = Math.max(Math.round(Math.max(start[0], end[0])) - x, 1);
             let rect = {x: x, y: Math.min(start[1], end[1]), width: width, height: Math.abs(end[1] - start[1])};
             let shape = typeof env.clipRect === "function" ? env.clipRect(rect, params.coordSys) : rect;
             if (!shape) {
