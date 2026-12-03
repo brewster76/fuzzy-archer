@@ -346,8 +346,10 @@
 
     /**
      * Resolves a requested route against the current state.
-     * route: {view, id} (id null = rolling for week/month/year, default for day).
+     * route: {view, id} (id null = rolling for week/month/year, current day for day).
      * Returns {view, id, rolling, replace} where `replace` signals that the hash must be rewritten.
+     * A day route showing the current day has `follow: true`: its hash is "#day" without a date and it
+     * moves on to the next day at midnight.
      */
     function resolveRoute(route, ctx) {
         if (route === null) {
@@ -358,15 +360,18 @@
         }
         let view = route.view;
         let currentId = periodIdAt(view, ctx.nowMs, ctx.zone, ctx.weekStart);
+        let currentDay = function () {
+            return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: route.id !== null, follow: true};
+        };
         if (route.invalid === true || (route.id !== null && !isValidId(view, route.id, ctx.zone, ctx.weekStart))) {
             if (view === "day") {
-                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
+                return Object.assign(currentDay(), {replace: true});
             }
             return {view: view, id: route.id, rolling: false, replace: false, invalid: true};
         }
         if (ctx.generateHistory === false) {
             if (view === "day") {
-                return {view: view, id: currentId, rolling: false, replace: route.id !== currentId};
+                return Object.assign(currentDay(), {id: currentId});
             }
             if (route.id === null) {
                 return {view: view, id: null, rolling: true, replace: false};
@@ -375,15 +380,12 @@
         }
         if (route.id === null) {
             if (view === "day") {
-                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
+                return currentDay();
             }
             return {view: view, id: null, rolling: true, replace: false};
         }
-        if (compareIds(route.id, currentId) > 0) {
-            if (view === "day") {
-                return {view: view, id: ctx.defaultDayId || currentId, rolling: false, replace: true};
-            }
-            return {view: view, id: route.id, rolling: false, replace: false};
+        if (compareIds(route.id, currentId) >= 0 && view === "day") {
+            return currentDay();
         }
         return {view: view, id: route.id, rolling: false, replace: false};
     }

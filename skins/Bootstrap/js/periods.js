@@ -1,6 +1,6 @@
 /*
- * Period views controller: tabs, hash routing (#day/20261118, #week, #week/20261115, #month/202611,
- * #year/2026; Live = no hash), per-view selection memory and request tokens against stale results.
+ * Period views controller: tabs, hash routing (#day = current day, #day/20261118, #week, #week/20261115,
+ * #month/202611, #year/2026; Live = no hash), per-view selection memory and request tokens against stale results.
  * Live! (site.js / livecharts.js / gauges.js) is not routed here; its charts are only resized when its
  * container becomes visible again.
  */
@@ -13,10 +13,11 @@ const PeriodViews = (function () {
         rolling: false,
         id: null,
         invalid: false,
+        follow: false,   // day view showing the current day (hash "#day"), moves on at midnight
         key: null,
         token: 0,
         preload: 0,      // token of the latest route() call (stale segment preloads are ignored)
-        selection: {},   // view -> {id, rolling}; remembered while the page is open
+        selection: {},   // view -> {id, rolling, follow}; remembered while the page is open
     };
     const ctx = {
         ready: false,
@@ -72,8 +73,11 @@ const PeriodViews = (function () {
         };
     }
 
-    /** Navigates (adds a history entry). id null = rolling (week/month/year) / default (day). */
+    /** Navigates (adds a history entry). id null = rolling (week/month/year) / current day (day). */
     function navigate(view, id) {
+        if (view === "day" && id === currentId("day")) {
+            id = null;
+        }
         let hash = core.formatHash(view, id);
         if (view === "live") {
             if (location.hash !== "") {
@@ -99,7 +103,7 @@ const PeriodViews = (function () {
             return;
         }
         let remembered = state.selection[view];
-        let rememberedId = remembered && !remembered.rolling ? remembered.id : null;
+        let rememberedId = remembered && !remembered.rolling && !remembered.follow ? remembered.id : null;
         if (core.isPeriodView(state.view) && !state.rolling && !state.invalid && state.id !== null) {
             let target = core.tabTargetId(state.view, state.id, view, {
                 zone: ctx.zone,
@@ -163,11 +167,12 @@ const PeriodViews = (function () {
             }
         }
         let resolved = core.resolveRoute(parsed, routeContext());
+        let follow = resolved.follow === true;
         if (canonicalized || resolved.replace) {
-            let hash = core.formatHash(resolved.view, resolved.id);
+            let hash = core.formatHash(resolved.view, follow ? null : resolved.id);
             history.replaceState(null, "", location.pathname + location.search + hash);
         }
-        let key = resolved.view + "|" + resolved.id + "|" + resolved.rolling + "|" + !!resolved.invalid;
+        let key = resolved.view + "|" + resolved.id + "|" + resolved.rolling + "|" + !!resolved.invalid + "|" + follow;
         if (force !== true && key === state.key) {
             return;   // same route (popstate and hashchange both fired)
         }
@@ -177,8 +182,9 @@ const PeriodViews = (function () {
         state.id = resolved.id;
         state.rolling = resolved.rolling;
         state.invalid = resolved.invalid === true;
+        state.follow = follow;
         if (core.isPeriodView(resolved.view)) {
-            state.selection[resolved.view] = {id: resolved.id, rolling: resolved.rolling};
+            state.selection[resolved.view] = {id: resolved.id, rolling: resolved.rolling, follow: follow};
         }
         applyView(resolved.view);
         if (core.isPeriodView(resolved.view)) {
@@ -257,7 +263,7 @@ const PeriodViews = (function () {
         let today = currentId("day");
         let todaySelectable = !selectableFn("day") || selectableFn("day")(today) || today === state.id;
         setButton(elements.today, showHistoryControls && view === "day",
-            showHistoryControls && view === "day" && state.id !== today && todaySelectable);
+            showHistoryControls && view === "day" && !state.follow && state.id !== today && todaySelectable);
         if (elements.rollingBadge !== null) {
             elements.rollingBadge.classList.toggle("d-none", !state.rolling);
         }
@@ -326,6 +332,15 @@ const PeriodViews = (function () {
     /** Re-renders the visible period view (e.g. after manifest updates) without a new history entry. */
     function refresh() {
         if (ctx.ready && core.isPeriodView(state.view)) {
+            if (state.view === "day" && state.follow) {
+                // "#day" follows the current day (midnight, today's data becoming available)
+                let resolved = core.resolveRoute({view: "day", id: null}, routeContext());
+                if (resolved.id !== state.id) {
+                    state.id = resolved.id;
+                    state.key = "day|" + resolved.id + "|false|false|true";
+                    state.selection.day = {id: resolved.id, rolling: false, follow: true};
+                }
+            }
             state.token++;
             renderPeriod();
         }
@@ -405,7 +420,7 @@ const PeriodViews = (function () {
         if (elements.today !== null) {
             elements.today.addEventListener("click", function () {
                 if (state.view === "day") {
-                    navigate("day", currentId("day"));
+                    navigate("day", null);
                 }
             });
         }

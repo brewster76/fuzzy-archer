@@ -156,10 +156,12 @@ test("resolveRoute", () => {
     const r = (view, id, c) => core.resolveRoute({view: view, id: id}, c || ctx);
     assert.deepEqual(r("live", null), {view: "live", id: null, rolling: false, replace: false});
     assert.deepEqual(core.resolveRoute(null, ctx), {view: "live", id: null, rolling: false, replace: true});
-    assert.deepEqual(r("day", null), {view: "day", id: "20261118", rolling: false, replace: true});
-    assert.deepEqual(r("day", null, {...ctx, defaultDayId: "20261117"}), {view: "day", id: "20261117", rolling: false, replace: true});
+    assert.deepEqual(r("day", null), {view: "day", id: "20261118", rolling: false, replace: false, follow: true});
+    assert.deepEqual(r("day", "20261118"), {view: "day", id: "20261118", rolling: false, replace: true, follow: true});
+    assert.deepEqual(r("day", null, {...ctx, defaultDayId: "20261117"}), {view: "day", id: "20261117", rolling: false, replace: false, follow: true});
     assert.deepEqual(r("day", "20261101"), {view: "day", id: "20261101", rolling: false, replace: false});
-    assert.deepEqual(r("day", "20261119"), {view: "day", id: "20261118", rolling: false, replace: true});
+    assert.deepEqual(r("day", "20261119"), {view: "day", id: "20261118", rolling: false, replace: true, follow: true});
+    assert.deepEqual(r("day", "20261131"), {view: "day", id: "20261118", rolling: false, replace: true, follow: true});
     assert.deepEqual(r("week", null), {view: "week", id: null, rolling: true, replace: false});
     assert.deepEqual(r("week", "20261116"), {view: "week", id: "20261116", rolling: false, replace: false, invalid: true});
     assert.deepEqual(r("week", "20261115"), {view: "week", id: "20261115", rolling: false, replace: false});
@@ -172,8 +174,9 @@ test("resolveRoute", () => {
 test("resolveRoute preserves explicit period ids when history generation is disabled", () => {
     const ctx = {nowMs: ms("2026-11-18T12:00"), zone: BERLIN, weekStart: 6, generateHistory: false};
     const r = (view, id) => core.resolveRoute({view: view, id: id}, ctx);
-    assert.deepEqual(r("day", "20261101"), {view: "day", id: "20261118", rolling: false, replace: true});
-    assert.deepEqual(r("day", "20261118"), {view: "day", id: "20261118", rolling: false, replace: false});
+    assert.deepEqual(r("day", "20261101"), {view: "day", id: "20261118", rolling: false, replace: true, follow: true});
+    assert.deepEqual(r("day", "20261118"), {view: "day", id: "20261118", rolling: false, replace: true, follow: true});
+    assert.deepEqual(r("day", null), {view: "day", id: "20261118", rolling: false, replace: false, follow: true});
     assert.deepEqual(r("week", "20261115"), {view: "week", id: "20261115", rolling: false, replace: false});
     assert.deepEqual(r("month", "202611"), {view: "month", id: "202611", rolling: false, replace: false});
     assert.deepEqual(r("year", null), {view: "year", id: null, rolling: true, replace: false});
