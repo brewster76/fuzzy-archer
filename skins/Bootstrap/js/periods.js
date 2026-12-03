@@ -95,11 +95,16 @@ const PeriodViews = (function () {
 
     /**
      * Activates a tab. From a calendar period the tab opens the related period of its view (the one
-     * containing it, or one inside it); otherwise its remembered selection.
+     * containing it, or one inside it); otherwise its remembered selection. Without generated history the
+     * tab always opens the rolling window (week/month/year) / the current day (day).
      */
     function activateTab(view) {
         if (view === "live" || !core.isPeriodView(view)) {
             navigate("live", null);
+            return;
+        }
+        if (!routeContext().generateHistory) {
+            navigate(view, null);
             return;
         }
         let remembered = state.selection[view];

@@ -676,7 +676,9 @@ is shown: a coarser tab opens the period containing its start (day 25.11. → it
 year 2026; a week belongs to the month/year of its first day), a finer tab opens the remembered
 selection if it lies inside the shown period, else the running sub-period if the shown period is
 running, else the first sub-period starting inside it (not before the first archive period). From
-Live, a rolling window or an invalid route the tab opens its remembered selection as before.
+Live, a rolling window or an invalid route the tab opens its remembered selection as before. With
+`generate_history = false` a tab always opens the rolling window (week/month/year) or the current day
+(`#day`).
 
 Period picker (`js/periodpicker.js`): day = month grid of days, week = month grid whose rows are the
 weeks starting on `week_start` (a week is listed in the month of its first day), month = 12 months
