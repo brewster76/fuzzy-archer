@@ -589,7 +589,7 @@
         }
     }
 
-    function yAxes(prepared, env, chartOptions, axisRange) {
+    function yAxes(prepared, env, chartOptions, axisRange, aligned) {
         let axes = [];
         for (let series of prepared) {
             let index = series.yAxisIndex;
@@ -603,19 +603,27 @@
             let options = first.options;
             let decimals = first.decimals;
             let unit = first.unitLabel;
+            let minInterval = numberOption(options.minInterval, undefined);
             let item = {
                 name: Array.isArray(unit) && unit.length > 1 ? unit[1] : (unit || ""),
                 type: "value",
                 alignTicks: true,
                 scale: true,
                 interval: numberOption(options.interval, undefined),
-                minInterval: numberOption(options.minInterval, undefined),
+                minInterval: minInterval,
                 maxInterval: numberOption(options.maxInterval, undefined),
                 splitNumber: numberOption(options.splitNumber, undefined),
                 nameTextStyle: {fontWeight: "bold"},
                 axisLabel: {
                     fontSize: numberOption(options.labelFontSize, 11),
                     formatter: function (value) {
+                        // aligned axes ignore minInterval: only its multiples are labelled
+                        if (minInterval > 0) {
+                            let steps = value / minInterval;
+                            if (Math.abs(steps - Math.round(steps)) > 1e-9) {
+                                return "";
+                            }
+                        }
                         let roundedInteger = Math.round(value);
                         if (Math.abs(value - roundedInteger) <= 1e-9) {
                             return env.format(roundedInteger, 0);
@@ -676,6 +684,16 @@
             }
             if (options.yAxisMin !== undefined && options.yAxisMin !== "") {
                 item.min = numberOption(options.yAxisMin, item.min);
+            }
+            if (minInterval > 0 && item.min !== undefined) {
+                // at least one labelled step above the minimum
+                let top = Math.max.apply(null, dataValues.concat(markerValues, [-Infinity]));
+                if (item.max === undefined && !(top >= item.min + minInterval)) {
+                    item.max = item.min + minInterval;
+                }
+                if (i > 0 && Array.isArray(aligned)) {
+                    aligned.push({index: i, min: item.min, top: top, minInterval: minInterval});
+                }
             }
             result.push(item);
         }
@@ -833,6 +851,7 @@
         let prepared = drawn.filter(function (s) { return !s.empty; });
         compactYAxes(drawn, prepared);
         let hover = markerHover(prepared, env);
+        let aligned = [];
         let axisSpan = data.axis || data.period_span;
         let axis = {startMs: axisSpan.start * 1000, endMs: axisSpan.end * 1000};
         let series = [];
@@ -894,13 +913,52 @@
                     rich: {day: {fontSize: "10px", fontWeight: "bold"}},
                 },
             },
-            yAxis: yAxes(prepared, env, chartOptions, axis),
+            yAxis: yAxes(prepared, env, chartOptions, axis, aligned),
             series: series,
         };
         if (ctx.legendSelected) {
             option.legend.selected = ctx.legendSelected;
         }
-        return {option: option, series: all, hover: hover};
+        return {option: option, series: all, hover: hover, alignedAxes: aligned};
+    }
+
+    // label steps of an aligned axis that keep multiples of minInterval on ticks
+    const ALIGNED_STEP_FACTORS = [0.2, 0.25, 0.5];
+    const ALIGNED_STEP_MANTISSAS = [1, 2, 3, 4, 5];
+
+    /** Maximum of an aligned axis with `segments` tick segments: min + segments * step, the smallest
+     *  step (fraction or integer multiple of minInterval) covering the data and at least one minInterval. */
+    function alignedAxisMax(entry, segments) {
+        let need = Math.max(entry.top - entry.min, entry.minInterval);
+        let factors = ALIGNED_STEP_FACTORS.slice();
+        for (let scale = 1; factors.length < 100; scale *= 10) {
+            ALIGNED_STEP_MANTISSAS.forEach(function (m) { factors.push(m * scale); });
+        }
+        for (let factor of factors) {
+            let step = factor * entry.minInterval;
+            if (step * segments >= need - 1e-9) {
+                return Math.round((entry.min + step * segments) * 1e9) / 1e9;
+            }
+        }
+        return entry.min + need;
+    }
+
+    /** Second render pass: fits the maximum of aligned axes with minInterval to the tick segments
+     *  of the first y axis (known only after rendering). Uses the chart model, no DOM. */
+    function alignAxes(chart, built) {
+        if (!built.alignedAxes || built.alignedAxes.length === 0 || typeof chart.getModel !== "function") {
+            return;
+        }
+        let base = chart.getModel().getComponent("yAxis", 0);
+        let segments = base && base.axis ? base.axis.scale.getTicks().length - 1 : 0;
+        if (segments < 1) {
+            return;
+        }
+        let yAxis = built.option.yAxis.map(function () { return {}; });
+        for (let entry of built.alignedAxes) {
+            yAxis[entry.index] = {max: alignedAxisMax(entry, segments)};
+        }
+        chart.setOption({yAxis: yAxis});
     }
 
     return {
@@ -927,6 +985,8 @@
         markerHover: markerHover,
         statSuffix: statSuffix,
         yAxes: yAxes,
+        alignedAxisMax: alignedAxisMax,
+        alignAxes: alignAxes,
         dayNightSeries: dayNightSeries,
         tooltipFormatter: tooltipFormatter,
         buildOption: buildOption,

@@ -459,7 +459,13 @@ worker may take a long time on a large archive and use hundreds of megabytes of 
 Display options (`seriesName`, `plotType`, `lineColor`, `lineWidth`, `decimals`, `yAxisIndex`,
 `yAxisMin`, `symbol`, `symbolSize`, `interval`, `minInterval`, `maxInterval`, `splitNumber`,
 `labelFontSize`, `showTooltipValueNone`, `dataReferences`, `showMaxMarkPoint`, `showMinMarkPoint`,
-`showAvgMarkLine`, `animation`, `fontSize`) apply to all views. `plotType` may also be set per view
+`showAvgMarkLine`, `animation`, `fontSize`) apply to all views. Y axes after the first are aligned
+to the ticks of the first axis, so ECharts ignores their `minInterval`; the skin then labels only
+multiples of `minInterval`. With a minimum (`yAxisMin`, or 0 for bars and some groups) and
+`minInterval`, the axis reaches at least minimum + `minInterval`; on an aligned axis its maximum is
+fitted after rendering to the tick segments of the first axis, so the steps are 0.2, 0.25, 0.5 or an
+integer multiple of `minInterval` (UV: `yAxisMin = 0`, `minInterval = 1` shows integer labels and
+at least 0 and 1). `plotType` may also be set per view
 (`[[[[day]]]] plotType = bar`); it overrides the series `plotType` in that view only and also
 selects that view's default resolution (`line` or `bar`) and the `aggregateType` requirement of bars
 (§6.1). The resolved type is exported per view as `plot_type`. The series-level `show` option

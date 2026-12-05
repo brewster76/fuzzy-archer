@@ -175,6 +175,7 @@ const LiveCharts = (function () {
                     entry.chart.setOption(built.option, {notMerge: true});
                     entry.rendered = true;
                 }
+                chartCore.alignAxes(entry.chart, built);
                 entry.hover = built.hover;
                 entry.timestamp.textContent = stamp;
             } catch (err) {

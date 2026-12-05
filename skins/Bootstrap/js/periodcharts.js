@@ -334,6 +334,7 @@ const PeriodCharts = (function () {
                     built.option.xAxis.triggerEvent = true;
                 }
                 entry.chart.setOption(built.option, {notMerge: true});
+                chartCore.alignAxes(entry.chart, built);
                 entry.hover = built.hover;
                 entry.data = event.data;
                 entry.view = view;

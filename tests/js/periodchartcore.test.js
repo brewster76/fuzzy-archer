@@ -292,6 +292,45 @@ test("buildOption: visible max marker expands the value axis beyond averaged yea
     assert.strictEqual(option.series[0].markPoint.data[0].coord[1], 40);
 });
 
+test("minInterval: only its multiples are labelled, the axis reaches at least min + minInterval", () => {
+    function uvOption(values) {
+        const data = file({
+            observations: {"wx/UV": {unit: "uv_index", group: "group_uv", count: values.length, stats: {}}},
+            series: {"wx/UV/avg/PT1H": {unit: "uv_index", group: "group_uv",
+                points: values.map((v, i) => [i * 3600, (i + 1) * 3600, v])}},
+        });
+        const config = {series: {UV: {label: "UV", plotType: "bar", decimals: "0", yAxisMin: "0", minInterval: "1",
+                    views: {day: view("wx/UV/avg/PT1H", "wx/UV", "avg", "PT1H", "group_uv", "uv_index")}}}};
+        return cc.buildOption({view: "day", data: data, chartConfig: config, env: env}).option;
+    }
+    const low = uvOption([0, 0.4]);
+    assert.strictEqual(low.yAxis[0].min, 0);
+    assert.strictEqual(low.yAxis[0].max, 1);
+    assert.strictEqual(low.yAxis[0].axisLabel.formatter(0.2), "");
+    assert.strictEqual(low.yAxis[0].axisLabel.formatter(0.5), "");
+    assert.strictEqual(low.yAxis[0].axisLabel.formatter(1), "1");
+    assert.strictEqual(uvOption([0, 3]).yAxis[0].max, undefined);
+});
+
+test("alignedAxisMax fits multiples of minInterval onto the segments of the first axis", () => {
+    const max = (top, segments) => cc.alignedAxisMax({min: 0, top: top, minInterval: 1}, segments);
+    assert.strictEqual(max(-Infinity, 5), 1);   // no data: 0..1
+    assert.strictEqual(max(0.4, 6), 1.2);       // step 0.2: 0 and 1 labelled
+    assert.strictEqual(max(1.3, 6), 1.5);       // step 0.25
+    assert.strictEqual(max(3, 6), 3);           // step 0.5
+    assert.strictEqual(max(5.5, 7), 7);         // step 1
+    assert.strictEqual(max(11, 5), 15);         // step 3
+    let calls = [];
+    const chart = {
+        getModel: () => ({getComponent: () => ({axis: {scale: {getTicks: () => [0, 1, 2, 3, 4, 5, 6]}}})}),
+        setOption: (option) => calls.push(option),
+    };
+    cc.alignAxes(chart, {option: {yAxis: [{}, {}]}, alignedAxes: [{index: 1, min: 0, top: 1.3, minInterval: 1}]});
+    assert.deepStrictEqual(calls, [{yAxis: [{}, {max: 1.5}]}]);
+    cc.alignAxes(chart, {option: {yAxis: [{}]}, alignedAxes: []});
+    assert.strictEqual(calls.length, 1);
+});
+
 test("scatter dataReferences null out points whose reference is zero or missing", () => {
     const config = {series: {
             speed: {label: "Speed", views: {day: view("wx/s/none/native", "wx/s", null, "native", "group_speed", "km_per_hour")}},
