@@ -15,15 +15,15 @@
         <div id="${global_main_panel_id}" class="${global_main_panel_classes}">
             <table class="table table-hover statsTable">
             #for $obs_type in $stats_items
-                #set $statsItem = $Stats[$obs_type]
+                #set $statsItem = $Stats.get($obs_type, {})
                 #set $binding = 'wx_binding'
                 #if 'data_binding' in $statsItem.keys()
                     #set $binding = $statsItem.data_binding
                 #end if
-                #if $getattr($alltime($data_binding=$binding), $obs_type).has_data
+                #if $statsItem and $getattr($alltime($data_binding=$binding), $obs_type).has_data
                 <thead class="table-light">
                 <tr>
-                    <th class="statsHeader">$Labels.Generic[$obs_type]</th>
+                    <th class="statsHeader">$Labels.Generic.get($obs_type, $obs_type)</th>
                     <th>$gettext("Today")</th>
                     <th>$gettext("This week")</th>
                     <th>$gettext("This month")</th>
