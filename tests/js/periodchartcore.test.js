@@ -320,9 +320,11 @@ test("alignedAxisMax fits multiples of minInterval onto the segments of the firs
     assert.strictEqual(max(3, 6), 3);           // step 0.5
     assert.strictEqual(max(5.5, 7), 7);         // step 1
     assert.strictEqual(max(11, 5), 15);         // step 3
+    assert.ok(Math.abs(cc.alignedSegments([0, 50, 100, 150, 200, 250, 300, 308.29]) - 6.1658) < 1e-9);
+    assert.strictEqual(max(1.18, 6.1658), 1.23316);   // step 0.2 on a marker-expanded first axis
     let calls = [];
     const chart = {
-        getModel: () => ({getComponent: () => ({axis: {scale: {getTicks: () => [0, 1, 2, 3, 4, 5, 6]}}})}),
+        getModel: () => ({getComponent: () => ({axis: {scale: {getTicks: () => [0, 1, 2, 3, 4, 5, 6].map((v) => ({value: v}))}}})}),
         setOption: (option) => calls.push(option),
     };
     cc.alignAxes(chart, {option: {yAxis: [{}, {}]}, alignedAxes: [{index: 1, min: 0, top: 1.3, minInterval: 1}]});

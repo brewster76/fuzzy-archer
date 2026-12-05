@@ -943,6 +943,19 @@
         return entry.min + need;
     }
 
+    /** Tick segments of the first axis in units of its regular interval: a fixed min/max off the
+     *  regular grid (e.g. expanded for a marker) adds a partial segment, as ECharts aligns. */
+    function alignedSegments(ticks) {
+        if (ticks.length < 2) {
+            return 0;
+        }
+        let interval = 0;
+        for (let i = 1; i < ticks.length; i++) {
+            interval = Math.max(interval, ticks[i] - ticks[i - 1]);
+        }
+        return interval > 0 ? (ticks[ticks.length - 1] - ticks[0]) / interval : 0;
+    }
+
     /** Second render pass: fits the maximum of aligned axes with minInterval to the tick segments
      *  of the first y axis (known only after rendering). Uses the chart model, no DOM. */
     function alignAxes(chart, built) {
@@ -950,8 +963,9 @@
             return;
         }
         let base = chart.getModel().getComponent("yAxis", 0);
-        let segments = base && base.axis ? base.axis.scale.getTicks().length - 1 : 0;
-        if (segments < 1) {
+        let ticks = base && base.axis ? base.axis.scale.getTicks().map(function (t) { return t.value; }) : [];
+        let segments = alignedSegments(ticks);
+        if (!(segments > 0)) {
             return;
         }
         let yAxis = built.option.yAxis.map(function () { return {}; });
@@ -986,6 +1000,7 @@
         statSuffix: statSuffix,
         yAxes: yAxes,
         alignedAxisMax: alignedAxisMax,
+        alignedSegments: alignedSegments,
         alignAxes: alignAxes,
         dayNightSeries: dayNightSeries,
         tooltipFormatter: tooltipFormatter,
