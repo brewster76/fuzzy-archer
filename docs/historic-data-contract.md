@@ -411,8 +411,8 @@ a warning is logged once per report. Move its charts into `[Charts]` (`live_char
         [[[year]]]                  # optional chart-level view section (after the chart's options)
             show = false            # hide the whole chart in the year view
         [[[outTemp]]]               # series id (unique inside the chart)
-            payload_key = outTemp_F       # Live only: MQTT payload key (dotted path)
-            # convertFunction = "function(value) { return value; }"  # Live only, returns the display unit
+            # payload_key = outTemp_F     # Live only: MQTT payload key (dotted path); default: detected (§8.1)
+            # convertFunction = "function(value) { return value; }"  # Live only, with payload_key; returns the display unit
             # data_binding = wx_binding   # default: WeeWX default binding
             # obs_type = outTemp           # WeeWX observation type; defaults to series id
             # data_type = outTemp          # legacy alias for obs_type
@@ -549,8 +549,7 @@ with `statistics`. Non-native `windDir` series without `aggregateType` use `vecd
 
 ## 8. Additive keys in `weewxData.json`
 
-Added by `jsonengine.py` (on any configuration error the keys are omitted; gauges are written
-unchanged):
+Added by `jsonengine.py` (on any configuration error the keys are omitted):
 
 * `period_charts` – `{"order": [chart ids], "charts": {id: {<chart options>, "series": {id: …}}}}`.
   Each series carries its display options, resolved `data_type` (`obs_type`, legacy `data_type`, else
@@ -583,19 +582,35 @@ unchanged):
 ```
 
 * `points` are the native archive records of the window (`end` = `dateTime`, `start` = `end -
-  interval`). Every observation needed by a series visible in `live` is listed once (`wind` and
-  `windDir` series add `windSpeed` and `windDir` of the same binding).
+  interval`). Every observation needed by a series visible in `live` or by a gauge is listed once
+  (`wind` and `windDir` series and a `windDir` gauge add `windSpeed` and `windDir` of the same binding).
 * `extremes` hold the daily minimum/maximum (from the daily summaries) of each station-local calendar
   day overlapping the window, only for series with `showMinMarkPoint`/`showMaxMarkPoint`.
 * `sun_events` (format as in the period files, §3) extend 6 h beyond `axis.end`, so the day/night background stays correct while MQTT
   extends the window.
 
-Frontend (`js/livecore.js`, `js/livecharts.js`): renders through `PeriodChartCore.buildOption` with
-view `live`, so all display options behave as in the period views. MQTT values (`payload_key`; with
-`convertFunction` from the display unit, otherwise from the `[StdConvert] target_unit` system,
-converted back to the database unit) form the provisional record of the running archive interval
+Gauges (`[LiveGauges]`, including the wind radar observations) use the same observations: each
+`gauges.<id>` carries `observation` (key in `live.observations`, from the gauge's `data_binding`,
+default the skin's binding, and `data_type`, default the gauge id), `target_unit` and `obs_group`.
+The former per-gauge keys `weewxData.<gauge id>` (display unit series) no longer exist; without
+`[Charts]` there is no `live` and the gauges stay empty (logged). Explicit `payload_key` /
+`convertFunction` that differ between the Live series and the gauges of one observation are logged
+as a warning (server and browser console); the first Live series wins, else the first gauge.
+
+Frontend (`js/livecore.js`, `js/livestore.js`, `js/livecharts.js`, `js/gauges.js`): `LiveStore` holds
+the shared state (loaded on every page); the Live charts render through `PeriodChartCore.buildOption`
+with view `live`, so all display options behave as in the period views. MQTT payload keys are
+detected automatically per observation: `<data_type>_<unit label>` as published by weewx-mqtt
+(`F`, `C`, `in`, `mph`, `kph`, `mps`, `Wpm2`, otherwise the unit name, e.g. `barometer_mbar`) in a unit
+convertible to the database unit (the database unit preferred), else `<data_type>` in the
+`[StdConvert] target_unit` system. An explicit `payload_key` (dotted path; with `convertFunction`
+from the display unit, otherwise from the `[StdConvert] target_unit` system) replaces the detection.
+Values are converted to the database unit and form the provisional record of the running archive
+interval
 (avg; max for `windGust`; speed-weighted vector mean for `windDir`; sum for `rain` and other sum
-types). Aggregated series are bucketed in the browser on the station-local wall-clock grid of their
+types). Gauges show the newest MQTT value (else the last record, `stuckNeedleEnabled`) and a heat map
+of the window's records, aggregated by `aggregateInterval` (s, UTC grid) / `aggregateType` if set; the
+wind radar uses the archive records. Aggregated series are bucketed in the browser on the station-local wall-clock grid of their
 resolution; buckets reaching into the running interval are provisional. Statistics (legend, avg mark
 line) are computed over the window; min/max mark points show one pair per calendar day inside the
 window (markers left of the axis are dropped, not clamped) and today's pair follows MQTT values. The

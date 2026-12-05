@@ -58,6 +58,73 @@ def live_gauge_data_items(gauge_dict):
                 items.append(observation)
     return items
 
+
+def gauge_observations(gauge_dict, default_binding):
+    """Gauges that need data: gauge id -> {'data_binding', 'data_type', 'observation'} for the configured
+    gauges plus the wind radar observations, each with its own [LiveGauges] section. 'observation' is the
+    key of the shared Live observation (weewxData.live.observations)."""
+    from user.historyconfig import observation_key
+    result = {}
+    for gauge in live_gauge_data_items(gauge_dict):
+        section = gauge_dict.get(gauge)
+        if gauge == 'wind_radar' or not isinstance(section, dict):
+            continue
+        binding = str(section.get('data_binding') or default_binding).strip()
+        data_type = str(section.get('data_type') or gauge).strip()
+        result[gauge] = {'data_binding': binding, 'data_type': data_type,
+                         'observation': observation_key(binding, data_type)}
+    return result
+
+
+def live_observation_specs(config, gauges):
+    """Observations of weewxData.live: those of the Live charts plus those of the gauges, each queried once.
+    A wind direction gauge brings the wind speed (speed-weighted mean of the running interval)."""
+    from user.historyconfig import observation_key
+    observations = config.live_observations()
+
+    def add(binding, data_type):
+        observations.setdefault(observation_key(binding, data_type),
+                                {'data_binding': binding, 'data_type': data_type, 'extremes': []})
+
+    for spec in gauges.values():
+        add(spec['data_binding'], spec['data_type'])
+        if spec['data_type'] == 'windDir':
+            add(spec['data_binding'], 'windSpeed')
+    return observations
+
+
+def payload_conflicts(config, gauge_dict, gauges):
+    """Messages for observations configured with different explicit MQTT sources (payload_key /
+    convertFunction) in the Live series of [Charts] and in [LiveGauges]. The browser uses the first Live
+    series, else the first gauge."""
+    from user.historyconfig import LIVE, observation_key
+    sources = {}
+
+    def add(obs_key, origin, options):
+        payload_key = str(options.get('payload_key') or '').strip()
+        if payload_key:
+            source = (payload_key, str(options.get('convertFunction') or '').strip())
+            sources.setdefault(obs_key, []).append((origin, source))
+
+    for chart in config.charts:
+        if not chart.shown_in(LIVE):
+            continue
+        for s in chart.series:
+            add(s.views[LIVE].obs_key, "[Charts] [[%s]] [[[%s]]]" % (chart.chart_id, s.series_id), s.options)
+    for gauge, spec in gauges.items():
+        add(spec['observation'], "[LiveGauges] [[%s]]" % gauge, gauge_dict.get(gauge) or {})
+    messages = []
+    for obs_key, entries in sources.items():
+        if len({source for _, source in entries}) > 1:
+            used = entries[0]
+            messages.append("observation %s has different MQTT sources (payload_key / convertFunction): %s; "
+                            "using the one of %s" % (obs_key, ", ".join(
+                                "%s: payload_key = %s%s" % (origin, source[0],
+                                                            ", convertFunction" if source[1] else "")
+                                for origin, source in entries), used[0]))
+    return messages
+
+
 class JSONGenerator(weewx.reportengine.ReportGenerator):
     """Class for managing the JSON generator."""
 
@@ -138,24 +205,23 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         duration = int(live_options.get('timespan'))
         self.first_timestamp = self.lastGoodStamp - duration * 60 * 60
         config = self.charts_config()
+        default_binding = config.default_binding if config is not None \
+            else self.skin_dict.get('data_binding', 'wx_binding')
+        gauges = gauge_observations(self.gauge_dict, default_binding)
+        for gauge, spec in gauges.items():
+            # the gauge data is the Live observation `observation` (weewxData.live)
+            gauge_config = self.frontend_data['gauges'][gauge]
+            gauge_config['observation'] = spec['observation']
+            gauge_config['target_unit'] = self.get_target_unit(spec['data_type'])
+            gauge_config['obs_group'] = self.get_obs_group(spec['data_type'])
         if config is not None:
             self.add_period_data(config)
-            ngen += self.add_live_data(config)
-        gauge_data_items = live_gauge_data_items(self.gauge_dict)
-        for gauge in self.gauge_dict.sections:
-            if gauge == 'wind_radar':
-                continue
-            if gauge not in gauge_data_items:
-                continue
-            gauge_config = self.frontend_data['gauges'][gauge]
-            ret, gauge_history = self.gen_history_data(gauge, gauge_config, self.gauge_dict[gauge].get('data_binding'))
-            gauge_config['target_unit'] = self.get_target_unit(gauge)
-            gauge_config['obs_group'] = self.get_obs_group(gauge)
-
-            if ret is not None:
-                ngen += 1
-                log.debug("Adding %s to frontend_data." % gauge)
-                self.frontend_data[gauge] = gauge_history
+            for message in payload_conflicts(config, self.gauge_dict, gauges):
+                log.warning("JSONGenerator: %s", message)
+            ngen += self.add_live_data(config, gauges)
+        elif gauges:
+            log.warning("JSONGenerator: the gauges get their data from the Live data, which needs the section "
+                        "[Charts]; the gauges stay empty")
 
         # Write JSON self.frontend_data output if a filename is specified
         data_filename = 'weewxData.json'
@@ -204,17 +270,17 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
             for key in ('period_charts', 'period_config', 'period_titles'):
                 self.frontend_data.pop(key, None)
 
-    def add_live_data(self, config):
+    def add_live_data(self, config, gauges=None):
         """'live' (docs/historic-data-contract.md, section 8.1): native archive records of the rolling
-        window (database units) plus daily extremes; aggregation happens in the browser.
-        Returns the number of observations added."""
+        window (database units) plus daily extremes for the Live charts and the gauges; aggregation happens
+        in the browser. Returns the number of observations added."""
         try:
             from user.historyaggregate import SunEventProvider, station_location
             from user.historyperiods import StationZone
             start, end = self.first_timestamp, self.lastGoodStamp
             zone = StationZone.detect()
             observations = {}
-            for obs_key, spec in config.live_observations().items():
+            for obs_key, spec in live_observation_specs(config, gauges or {}).items():
                 observation = live_observation(self.db_binder, spec, zone, start, end)
                 if observation is not None:
                     observations[obs_key] = observation
@@ -245,37 +311,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
             log.info("JSONGenerator: weewx.units.obs_group_dict['%s'] is not present, using the empty string." % column_name)
             return ""
 
-    def gen_history_data(self, obs_name, item_config, binding_name):
-        """Gauge history: [[end_ms, value in display units], ...]."""
-        column_name = item_config.get('data_type', obs_name)
-        log.debug("Generating history for obs_name %s and column_name %s with binding %s" % (obs_name, column_name, binding_name))
-
-        if obs_name in self.frontend_data:
-            log.debug("Data for observation %s has already been collected." % obs_name)
-            return None, None
-        try:
-            if binding_name:
-                db_manager = self.db_binder.get_manager(binding_name)
-            else:
-                db_manager = self.db_binder.get_manager()
-        except Exception:
-            if binding_name:
-                log.exception("Could not get db_manager for binding %s", binding_name)
-            else:
-                log.exception("Could not get db_manager for default binding")
-            return 0, None
-
-        target_unit = self.get_target_unit(column_name)
-        timespan = TimeSpan(self.first_timestamp, self.lastGoodStamp)
-        try:
-            series = weewx.xtypes.get_series(column_name, timespan, db_manager)
-        except (weewx.UnknownType, weewx.UnknownAggregation) as e:
-            log.warning("JSONGenerator: '%s' is not in the database, sending no data for it (%s: %s)"
-                        % (column_name, type(e).__name__, e))
-            return 1, []
-        log.debug("Returning data series for '%s'" % column_name)
-        return 1, self.combine_series(series, item_config, target_unit)
-
     def write_json(self, data_filename):
 
         try:
@@ -295,24 +330,6 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
         else:
             with fp:
                 fp.write('{"lastGoodStamp":"' + str(self.lastGoodStamp) + '"}')
-
-
-    def combine_series(self, series, item_config, target_unit):
-        decimals = int(item_config.get('decimals', '3'))
-        combined_series = []
-        for index, interval_end_time in enumerate(series[1][0]):
-            value = series[2][0][index]
-            if value is not None:
-                value = self.convert_value(value, decimals, series[2].unit, series[2].group, target_unit)
-            combined_series.append([interval_end_time * 1000, value])
-        return combined_series
-
-    def convert_value(self, value, decimals, source_unit, source_group, target_unit):
-        if target_unit != "":
-            value_tuple = {0: value, 1: source_unit, 2: source_group}
-            value = weewx.units.convert(value_tuple, target_unit)[0]
-
-        return round(float(value), decimals + 1)
 
     def get_station_timezone(self):
         station_timezone = None

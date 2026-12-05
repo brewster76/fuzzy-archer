@@ -23,8 +23,8 @@ MQTT enabled Gauges and charts - live weather data!
 An optional wind-direction radar can be enabled with `enabled = true` in `[LiveGauges][[wind_radar]]`. It shows
 the mean wind speed and maximum gust for N, NO, O, SO, S, SW, W and NW over the configured Live timespan.
 The default is `false`; when enabled, the required wind observations are generated even if their gauges are
-not listed in `live_gauge_items`. MQTT sources should provide matching timestamps and the `windDir`, `windSpeed`
-and `windGust` payloads used by the corresponding `[LiveGauges]` observation settings. Direction labels use
+not listed in `live_gauge_items`. MQTT sources should provide the `windDir`, `windSpeed` and `windGust` values
+(detected automatically, see below); the radar uses the archive records of the Live window. Direction labels use
 the selected locale's `[Units][[Ordinates]] directions`; series names use `[Labels][[Generic]] windSpeed` and
 `windGust`. Hovering a direction label shows only that direction's speed and gust; clicking a label pins the
 tooltip until another direction label or an empty area of the radar is clicked.
@@ -59,6 +59,13 @@ New in the next version (unreleased):
     series, a chart is hidden in a view with `[[[live]]] show = false` below the chart.
   - Live! uses the same chart renderer as the period views: rolling window with MQTT updates, aggregation in the
     browser, one min/max marker pair per calendar day. `js/charts.js` was removed.
+  - Gauges and Live! share one data basis (`weewxData.live`): an observation used by a gauge and a Live chart is
+    queried and kept only once. The gauges therefore need `[Charts]`; the former `weewxData.<gauge>` series are gone.
+    The gauge needle always shows the newest MQTT value; the wind radar uses the archive records of the window.
+  - MQTT payload keys are detected automatically (weewx-mqtt names such as `outTemp_F`, `windSpeed_kph`,
+    `outHumidity`); the `payload_key` entries were removed from `[LiveGauges]` and `[Charts]`. Set `payload_key`
+    only for other names (e.g. a weewx-mqtt `name` override or another publisher). Differing explicit
+    `payload_key`s of a gauge and a Live series of the same observation are logged as a warning.
   - The bundled Bootstrap skin defaults to `[Charts] generate_history = false`: it generates today's day and rolling week/month/year views, without automatic historical backfill. See the [history data contract](docs/historic-data-contract.md#6-configuration-charts) for details and the custom-configuration fallback.
 - Data files are written to `historic_data/` in the report directory: the running and rolling periods by the new
   `user.historydata.PeriodDataGenerator` on every report run, completed periods by a low-priority background

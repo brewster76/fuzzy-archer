@@ -50,24 +50,50 @@ def test_legacy_chart_sections_are_ignored(caplog):
     assert 'LiveCharts' in caplog.text
 
 
-def test_live_history_of_unknown_obs_type_is_empty(tmp_path):
-    weewx = pytest.importorskip('weewx')
-    import weewx.manager
-    import weewx.schemas.wview
+def test_gauges_share_the_live_observations():
+    pytest.importorskip('weewx')
     jsonengine = pytest.importorskip('user.jsonengine')
-    manager = weewx.manager.DaySummaryManager.open_with_create(
-        {'driver': 'weedb.sqlite', 'database_name': str(tmp_path / 'weewx.sdb')}, schema=weewx.schemas.wview.schema)
-    try:
-        manager.addRecord({'dateTime': 1767229200, 'usUnits': weewx.US, 'interval': 5, 'outTemp': 50.0})
-        gen = types.SimpleNamespace(
-            frontend_data={}, first_timestamp=1767225600, lastGoodStamp=1767229200,
-            db_binder=types.SimpleNamespace(get_manager=lambda binding=None: manager),
-            get_target_unit=lambda obs: '')
-        result = jsonengine.JSONGenerator.gen_history_data(
-            gen, 'lightning_strike_count', {}, None)
-        assert result == (1, [])
-    finally:
-        manager.close()
+    from user.historyconfig import ChartsConfig
+    gauges = {'live_gauge_items': ['outTemp', 'feels', 'windDir', 'barometer'],
+              'outTemp': {}, 'feels': {'data_type': 'appTemp'}, 'windDir': {},
+              'barometer': {'data_binding': 'other_binding'}, 'wind_radar': {'enabled': 'false'}}
+    observations = jsonengine.gauge_observations(gauges, 'wx_binding')
+    assert observations == {
+        'outTemp': {'data_binding': 'wx_binding', 'data_type': 'outTemp', 'observation': 'wx_binding/outTemp'},
+        'feels': {'data_binding': 'wx_binding', 'data_type': 'appTemp', 'observation': 'wx_binding/appTemp'},
+        'windDir': {'data_binding': 'wx_binding', 'data_type': 'windDir', 'observation': 'wx_binding/windDir'},
+        'barometer': {'data_binding': 'other_binding', 'data_type': 'barometer',
+                      'observation': 'other_binding/barometer'}}
+    config = ChartsConfig({'chart_items': ['temp'],
+                           'temp': {'outTemp': {'showMaxMarkPoint': 'true'}, 'appTemp': {}}}, 'wx_binding')
+    specs = jsonengine.live_observation_specs(config, observations)
+    assert sorted(specs) == ['other_binding/barometer', 'wx_binding/appTemp', 'wx_binding/outTemp',
+                             'wx_binding/windDir', 'wx_binding/windSpeed']
+    assert specs['wx_binding/outTemp']['extremes'] == ['max'], 'the series spec is kept'
+    assert specs['wx_binding/windSpeed'] == {'data_binding': 'wx_binding', 'data_type': 'windSpeed', 'extremes': []}
+
+
+def test_gauges_without_section_are_skipped():
+    pytest.importorskip('weewx')
+    jsonengine = pytest.importorskip('user.jsonengine')
+    gauges = {'live_gauge_items': ['outTemp', 'missing'], 'outTemp': {}, 'wind_radar': {'enabled': 'false'}}
+    assert list(jsonengine.gauge_observations(gauges, 'wx_binding')) == ['outTemp']
+
+
+def test_differing_payload_sources_are_reported():
+    pytest.importorskip('weewx')
+    jsonengine = pytest.importorskip('user.jsonengine')
+    from user.historyconfig import ChartsConfig
+    config = ChartsConfig({'chart_items': ['temp'], 'temp': {
+        'outTemp': {'payload_key': 'outTemp_F'}, 'inTemp': {'payload_key': 'inTemp_C'}}}, 'wx_binding')
+    gauge_dict = {'live_gauge_items': ['outTemp', 'inTemp', 'outHumidity'],
+                  'outTemp': {'payload_key': 'outTemp_C', 'convertFunction': '(v) => v'},
+                  'inTemp': {'payload_key': 'inTemp_C'}, 'outHumidity': {}, 'wind_radar': {}}
+    gauges = jsonengine.gauge_observations(gauge_dict, 'wx_binding')
+    messages = jsonengine.payload_conflicts(config, gauge_dict, gauges)
+    assert len(messages) == 1
+    assert 'wx_binding/outTemp' in messages[0]
+    assert 'using the one of [Charts] [[temp]] [[[outTemp]]]' in messages[0]
 
 
 def test_live_gauge_data_items_include_radar_observations_only_when_enabled():

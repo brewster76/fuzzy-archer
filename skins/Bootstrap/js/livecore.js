@@ -94,6 +94,7 @@
                 extremes: (o.extremes || []).map(function (e) { return Object.assign({}, e); }),
                 aggregation: bucketAggregation(o.data_type, series),
                 bucket: null,
+                latest: null,
             };
         }
         return state;
@@ -122,8 +123,9 @@
     }
 
     /**
-     * Adds one MQTT value (database unit) at `ts` (s). The value goes into the provisional record of its
-     * archive interval; values of intervals already covered by the server are ignored.
+     * Updates the value of one MQTT value (database unit) at `ts` (s): the newest value (`latest`, gauge
+     * needle) and the provisional record of its archive interval; records of intervals already covered by
+     * the server are not changed. Returns true if a record changed.
      * opts = {weight (wind speed for windDir), dayBounds(ts) -> [start, end] of the local day}
      */
     function addValue(state, key, ts, value, opts) {
@@ -131,6 +133,9 @@
         opts = opts || {};
         if (!obs || !Number.isFinite(value) || !Number.isFinite(ts)) {
             return false;
+        }
+        if (obs.latest === null || ts >= obs.latest.ts) {
+            obs.latest = {ts: ts, value: value};   // gauge needle: always the newest MQTT value
         }
         let ai = state.archiveInterval;
         let end = Math.ceil(ts / ai) * ai;
@@ -432,23 +437,217 @@
         return data;
     }
 
-    /** Observations that take MQTT values: key -> {payloadKey, convertFunction, targetUnit}. */
+    /**
+     * Gauge data of an observation: [[end (s), value (database unit)], ...] of the rolling window, optionally
+     * aggregated to buckets of opts.aggregateInterval seconds (UTC grid, record ends) with
+     * opts.aggregateType ("avg" / "sum").
+     */
+    function gaugeSeries(state, key, nowMs, opts) {
+        let obs = state.obs[key];
+        if (!obs) {
+            return [];
+        }
+        let points = inWindow(obs.points, axis(state, nowMs));
+        let interval = Number(opts && opts.aggregateInterval);
+        let aggregateType = opts && opts.aggregateType;
+        if (!(interval > 0) || !aggregateType) {
+            return points.map(function (p) { return [p[1], p[2]]; });
+        }
+        let buckets = [];
+        for (let p of points) {
+            let end = bucketEnd(p[1], interval, 0);
+            let last = buckets[buckets.length - 1];
+            if (last === undefined || last.end !== end) {
+                buckets.push({end: end, points: [p]});
+            } else {
+                last.points.push(p);
+            }
+        }
+        return buckets.map(function (b) { return [b.end, aggregateValues(b.points, aggregateType)]; });
+    }
+
+    function hasText(value) {
+        return value !== undefined && value !== null && String(value).trim() !== "";
+    }
+
+    /** Explicit MQTT sources (payload_key [, convertFunction]) of an observation: Live series first, then gauges. */
+    function explicitSources(state, gauges) {
+        let result = {};
+        let add = function (key, origin, options, targetUnit) {
+            if (!(key in state.obs) || !hasText(options.payload_key)) {
+                return;
+            }
+            (result[key] || (result[key] = [])).push({origin: origin, payloadKey: String(options.payload_key).trim(),
+                convertFunction: hasText(options.convertFunction) ? String(options.convertFunction).trim() : undefined,
+                targetUnit: targetUnit});
+        };
+        for (let s of state.series) {
+            add(s.view.observation, "[Charts] [[" + s.chartId + "]] [[[" + s.seriesId + "]]]", s.options,
+                s.view.target_unit || s.options.target_unit);
+        }
+        for (let gaugeId of Object.keys(gauges || {})) {
+            let gauge = gauges[gaugeId];
+            if (gauge && typeof gauge === "object" && gauge.observation) {
+                add(gauge.observation, "[LiveGauges] [[" + gaugeId + "]]", gauge, gauge.target_unit);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * MQTT source of every observation: key -> {payloadKey, convertFunction, targetUnit} for explicitly
+     * configured ones (payload_key of a Live series, else of a gauge), {auto: true} for all others (key
+     * detected in the payload, see payloadValues).
+     */
     function payloadSources(state, gauges) {
+        let explicit = explicitSources(state, gauges);
         let result = {};
         for (let key of Object.keys(state.obs)) {
-            let obs = state.obs[key];
-            let match = state.series.find(function (s) {
-                return s.view.observation === key && s.options.payload_key !== undefined && s.options.payload_key !== "";
+            let first = explicit[key] ? explicit[key][0] : undefined;
+            result[key] = first ? {payloadKey: first.payloadKey, convertFunction: first.convertFunction,
+                targetUnit: first.targetUnit} : {auto: true};
+        }
+        return result;
+    }
+
+    /** Observations configured with different explicit MQTT sources (the first one is used). */
+    function payloadConflicts(state, gauges) {
+        let explicit = explicitSources(state, gauges);
+        let messages = [];
+        for (let key of Object.keys(explicit)) {
+            let entries = explicit[key];
+            let differs = entries.some(function (e) {
+                return e.payloadKey !== entries[0].payloadKey || e.convertFunction !== entries[0].convertFunction;
             });
-            if (match) {
-                result[key] = {payloadKey: match.options.payload_key, convertFunction: match.options.convertFunction,
-                    targetUnit: match.view.target_unit || match.options.target_unit};
+            if (differs) {
+                messages.push("observation " + key + " has different MQTT sources (payload_key / convertFunction): " +
+                    entries.map(function (e) {
+                        return e.origin + ": payload_key = " + e.payloadKey + (e.convertFunction ? ", convertFunction" : "");
+                    }).join(", ") + "; using the one of " + entries[0].origin);
+            }
+        }
+        return messages;
+    }
+
+    // unit labels of weewx-mqtt (key "<observation>_<label>"); other units use their name as label
+    const UNIT_LABELS = {
+        F: ["degree_F"], C: ["degree_C"], in: ["inch"], mph: ["mile_per_hour", "mile_per_hour2"],
+        kph: ["km_per_hour", "km_per_hour2"], mps: ["meter_per_second", "meter_per_second2"],
+        Wpm2: ["watt_per_meter_squared"],
+    };
+
+    function labelUnits(label) {
+        return Object.prototype.hasOwnProperty.call(UNIT_LABELS, label) ? UNIT_LABELS[label] : [label];
+    }
+
+    /**
+     * Payload key and unit of an observation in a payload of weewx-mqtt: "<data_type>_<unit label>" in a unit
+     * convertible to the database unit (the database unit preferred), else "<data_type>" in the source unit
+     * system (units without label, e.g. percent, degree_compass, or no labels configured). null if absent.
+     */
+    function detectPayloadKey(obs, keys, env) {
+        let prefix = obs.dataType + "_";
+        let best = null;
+        for (let key of keys) {
+            if (key.indexOf(prefix) !== 0 || key.length === prefix.length) {
                 continue;
             }
-            let gauge = gauges ? gauges[obs.dataType] : undefined;
-            if (gauge && gauge.payload_key && (obs.binding === (gauge.data_binding || obs.binding))) {
-                result[key] = {payloadKey: gauge.payload_key, convertFunction: gauge.convertFunction,
-                    targetUnit: gauge.target_unit};
+            for (let unit of labelUnits(key.slice(prefix.length))) {
+                if (unit === obs.unit) {
+                    return {payloadKey: key, unit: unit};
+                }
+                if (best === null && env && typeof env.canConvert === "function" && obs.unit
+                        && env.canConvert(unit, obs.unit)) {
+                    best = {payloadKey: key, unit: unit};
+                }
+            }
+        }
+        if (best !== null) {
+            return best;
+        }
+        if (keys.indexOf(obs.dataType) >= 0) {
+            let sourceUnits = env && env.sourceUnits ? env.sourceUnits : {};
+            return {payloadKey: obs.dataType, unit: sourceUnits[obs.group] || obs.unit};
+        }
+        return null;
+    }
+
+    /** Value at a dotted path ("a.b") of a payload. */
+    function valueAt(payload, path) {
+        let value = payload;
+        for (let part of String(path).split(".")) {
+            if (value === null || typeof value !== "object" || !(part in value)) {
+                return undefined;
+            }
+            value = value[part];
+        }
+        return value;
+    }
+
+    function toNumber(raw) {
+        if (raw === null || raw === undefined || raw === "" || typeof raw === "object" || typeof raw === "boolean") {
+            return NaN;
+        }
+        return Number.parseFloat(raw);
+    }
+
+    function toUnit(value, from, to, env) {
+        if (!hasText(from) || !hasText(to) || from === to || !Number.isFinite(value)) {
+            return value;
+        }
+        return env && typeof env.canConvert === "function" && env.canConvert(from, to) ? env.convert(value, from, to) : value;
+    }
+
+    /**
+     * Values (database units) of one MQTT payload: key -> value.
+     * env = {canConvert(from, to), convert(value, from, to), sourceUnits: {group: unit},
+     *        targetUnit(group) -> display unit, compile(text) -> function (convertFunction)}
+     * Detected payload keys are cached per key set of the payload.
+     */
+    function payloadValues(state, sources, payload, env) {
+        let result = {};
+        if (payload === null || typeof payload !== "object") {
+            return result;
+        }
+        let keys = Object.keys(payload);
+        let signature = keys.slice().sort().join("\u0000");
+        let cache = state.autoKeys || (state.autoKeys = {});
+        let detected = cache[signature];
+        if (detected === undefined) {
+            detected = {};
+            for (let key of Object.keys(sources)) {
+                if (sources[key].auto && state.obs[key]) {
+                    detected[key] = detectPayloadKey(state.obs[key], keys, env);
+                }
+            }
+            cache[signature] = detected;
+        }
+        for (let key of Object.keys(sources)) {
+            let obs = state.obs[key];
+            let source = sources[key];
+            if (!obs) {
+                continue;
+            }
+            let value;
+            if (source.auto) {
+                let found = detected[key];
+                if (!found) {
+                    continue;
+                }
+                value = toUnit(toNumber(payload[found.payloadKey]), found.unit, obs.unit, env);
+            } else {
+                value = toNumber(valueAt(payload, source.payloadKey));
+                let from = env && env.sourceUnits ? env.sourceUnits[obs.group] : undefined;
+                if (source.convertFunction !== undefined && Number.isFinite(value)) {
+                    // convertFunction returns the display unit (target_unit)
+                    let fn = env && typeof env.compile === "function" ? env.compile(source.convertFunction) : null;
+                    value = typeof fn === "function" ? Number(fn(value)) : NaN;
+                    from = source.targetUnit || (env && typeof env.targetUnit === "function" ? env.targetUnit(obs.group) : undefined);
+                }
+                value = toUnit(value, from, obs.unit, env);
+            }
+            if (Number.isFinite(value)) {
+                result[key] = value;
             }
         }
         return result;
@@ -469,6 +668,10 @@
         seriesPoints: seriesPoints,
         observationStats: observationStats,
         buildViewData: buildViewData,
+        gaugeSeries: gaugeSeries,
         payloadSources: payloadSources,
+        payloadConflicts: payloadConflicts,
+        detectPayloadKey: detectPayloadKey,
+        payloadValues: payloadValues,
     };
 }));

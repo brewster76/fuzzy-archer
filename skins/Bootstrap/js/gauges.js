@@ -32,7 +32,7 @@ function loadGauges() {
         gauge.weewxData.dataset = {
             weewxColumn: gaugeId
         };
-        gauge.weewxData.dataset.data = aggregate(JSON.parse(JSON.stringify(weewxData[gaugeId])), gauge.weewxData.aggregateInterval, gauge.weewxData.aggregateType, gauge.weewxData.decimals);
+        gauge.weewxData.dataset.data = getGaugeSeries(gauge.weewxData);
         gauges[documentGaugeId] = gauge;
         let colors = [];
         let gaugePitchPrecision = gauge.weewxData["gauge_pitch_precision"] === undefined ? 1 : gauge.weewxData["gauge_pitch_precision"];
@@ -111,6 +111,87 @@ function loadGauges() {
         gauge.setOption(gaugeOption);
     }
     loadWindRadar();
+}
+
+/** Display value (target_unit of the gauge) of a database value of the gauge's Live observation. */
+function toGaugeUnit(gaugeConfig, value) {
+    let obs = LiveStore.observation(gaugeConfig.observation);
+    if (obs === undefined || value === null || value === undefined || !Number.isFinite(Number(value))) {
+        return null;
+    }
+    return LiveStore.convert(Number(value), obs.unit, gaugeConfig.target_unit);
+}
+
+/** Heat map data of a gauge: [[end (ms), display value], ...] of the shared Live observation. */
+function getGaugeSeries(gaugeConfig) {
+    return LiveStore.gaugeSeries(gaugeConfig.observation, {
+        aggregateInterval: gaugeConfig.aggregateInterval,
+        aggregateType: gaugeConfig.aggregateType,
+    }).map(function (point) {
+        return [point[0], toGaugeUnit(gaugeConfig, point[1])];
+    });
+}
+
+/** Updates the gauges of the given Live observations: heat map and needle (newest MQTT value). */
+function updateGauges(keys) {
+    for (let gaugeId of Object.keys(gauges)) {
+        let gauge = gauges[gaugeId];
+        if (gauge === undefined || gauge === null || keys.indexOf(gauge.weewxData.observation) < 0) {
+            continue;
+        }
+        let value = toGaugeUnit(gauge.weewxData, LiveStore.latest(gauge.weewxData.observation));
+        if (value === null) {
+            continue;
+        }
+        gauge.weewxData.dataset.data = getGaugeSeries(gauge.weewxData);
+        let option = gauge.getOption();
+        if (option.series[1] !== undefined) {
+            let valueSeries = option.series[0];
+            option.series[1].axisLine.lineStyle.color = getHeatColor(valueSeries.max, valueSeries.min, valueSeries.splitNumber, valueSeries.axisTick.splitNumber, gauge.weewxData.dataset.data);
+            gauge.setOption(option);
+        }
+        updateGaugeValue(value, gauge);
+    }
+    // some stations update windSpeed more often than gust: if the current speed > gust, only the gust needle
+    // follows the speed until the next gust value arrives
+    let speedGauge = gauges.windSpeedGauge;
+    let gustGauge = gauges.windGustGauge;
+    if (speedGauge !== undefined && gustGauge !== undefined && keys.indexOf(speedGauge.weewxData.observation) >= 0) {
+        let speed = speedGauge.getOption().series[0].data[0].value;
+        let gust = gustGauge.getOption().series[0].data[0].value;
+        if (Number.isFinite(Number(speed)) && (gust === null || gust === undefined || !Number.isFinite(Number(gust)) || Number(speed) > Number(gust))) {
+            updateGaugeValue(Number(speed), gustGauge);
+        }
+    }
+}
+
+function updateGaugeValue(newValue, gauge) {
+    let option = gauge.getOption();
+    option.series[0].pointer.show = true;
+    let currentValue = option.series[0].data[0].value;
+    if (gauge.isCircular !== undefined && gauge.isCircular && Math.abs(newValue - currentValue) > 180) {
+        let currentAnimationEasingUpdate = option.series[0].animationEasingUpdate;
+        let currentAnimationSetting = option.animation;
+        option.series[0].animationEasingUpdate = 'linear';
+        let toNorth = 360;
+        let fromNorth = 0;
+        if (currentValue < 180) {
+            toNorth = 0;
+            fromNorth = 360;
+        }
+        option.series[0].data[0].value = toNorth;
+        gauge.setOption(option);
+        option.animation = false;
+        option.series[0].data[0].value = fromNorth;
+        gauge.setOption(option);
+        option.animation = currentAnimationSetting;
+        option.series[0].animationEasingUpdate = currentAnimationEasingUpdate;
+        option.series[0].data[0].value = newValue;
+        gauge.setOption(option);
+    } else {
+        option.series[0].data[0].value = newValue;
+    }
+    gauge.setOption(option);
 }
 
 function isWindRadarEnabled() {
@@ -230,39 +311,20 @@ function getWindRadarDirectionLabels() {
     return WindRadarCore.compassLabels(configured);
 }
 
+/** Archive records of the rolling window [[end (ms), display value], ...] of a wind radar observation. */
 function getWindRadarRows(observation) {
-    let cutoff = Date.now() - maxAgeHoursMS;
-    let valuesByTimestamp = new Map();
-    let history = weewxData[observation];
-    if (Array.isArray(history)) {
-        for (let row of history) {
-            if (Array.isArray(row) && row[1] !== null && row[1] !== undefined && row[1] !== "" &&
-                Number.isFinite(Number(row[0])) && Number(row[0]) >= cutoff && Number.isFinite(Number(row[1]))) {
-                valuesByTimestamp.set(Number(row[0]), Number(row[1]));
-            }
-        }
-    }
-
     let gaugeConfig = weewxData.gauges[observation];
-    if (gaugeConfig !== undefined && gaugeConfig.payload_key !== undefined) {
-        for (let entry of liveData) {
-            let timestamp = Number(entry[0]);
-            if (timestamp < cutoff) {
-                continue;
-            }
-            let raw = getValue(entry[1], gaugeConfig.payload_key);
-            if (raw === null || raw === undefined || raw === "") {
-                continue;
-            }
-            let value = convert(Object.assign({observationType: observation}, gaugeConfig), raw);
-            if (Number.isFinite(Number(value))) {
-                valuesByTimestamp.set(timestamp, Number(value));
-            }
+    if (gaugeConfig === undefined || !gaugeConfig.observation) {
+        return [];
+    }
+    let rows = [];
+    for (let record of LiveStore.records(gaugeConfig.observation)) {
+        let value = toGaugeUnit(gaugeConfig, record[1]);
+        if (value !== null && Number.isFinite(Number(value))) {
+            rows.push([record[0], Number(value)]);
         }
     }
-    return Array.from(valuesByTimestamp.entries()).sort(function (left, right) {
-        return left[0] - right[0];
-    });
+    return rows;
 }
 
 function updateWindRadar() {
@@ -335,11 +397,9 @@ function parseBoolean(value, defaultValue) {
 function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineColor, unit, weewxData) {
     name = decodeHtml(name);
     let decimals = Number(weewxData.decimals);
-    let value = null;
+    let value = toGaugeUnit(weewxData, LiveStore.latest(weewxData.observation));
     let data = weewxData.dataset.data;
-    if (data === undefined || data.length < 1) {
-        value = null;
-    } else {
+    if (value === null && data !== undefined && data.length > 0) {
         let index = 1;
         while (value === null && index <= data.length) {
             value = data.slice(index++ * -1)[0][1];

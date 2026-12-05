@@ -1,6 +1,3 @@
-const AVG = "avg";
-const SUM = "sum";
-
 let weewxData;
 let weewxDataUrl = "weewxData.json?t=";
 let stationInfoDataUrl = "reportData.json?t=";
@@ -17,7 +14,6 @@ let archiveIntervalSeconds;
 let lang;
 let eChartsLocale;
 let maxAgeHoursMS;
-let intervalData = {};
 let stationTimezone = "local";
 let liveData = [];
 let mqttClients = [];
@@ -162,10 +158,7 @@ function initWeewxData(serverData) {
             });
         }
     }
-    if (typeof loadGauges === "function") {
-        loadGauges();
-    }
-    loadLiveCharts();
+    loadLiveData();
     showLastUpdate();
     // the page may be older or newer than weewxData.json: bring the station info to the loaded record
     reloadReportData();
@@ -204,22 +197,18 @@ window.addEventListener("online", function () {
 setInterval(checkAsyncReload, 60000);
 
 function updateGaugesAndCharts(timestamp, jPayload) {
-    for (let gaugeId of Object.keys(gauges)) {
-        let gauge = gauges[gaugeId];
-        let value = convert(gauge.weewxData, getValue(jPayload, gauge.weewxData.payload_key));
-        if (!isNaN(value)) {
-            setGaugeValue(gauge, value, timestamp);
-        }
+    let keys = LiveStore.addPayload(timestamp, jPayload);
+    if (keys.length > 0 && typeof updateGauges === "function") {
+        updateGauges(keys);
+        updateWindRadar();
     }
-    if (typeof LiveCharts !== "undefined") {
-        LiveCharts.addPayload(timestamp, jPayload);
-    }
-    updateWindRadar();
 }
 
-function loadLiveCharts() {
-    if (typeof LiveCharts !== "undefined") {
-        LiveCharts.load(weewxData);
+/** Loads weewxData into the shared Live data (Live charts listen to it), then the gauges. */
+function loadLiveData() {
+    LiveStore.load(weewxData);
+    if (typeof loadGauges === "function") {
+        loadGauges();
     }
 }
 
@@ -246,140 +235,6 @@ function showLastUpdate() {
     }
 }
 
-function setGaugeValue(gauge, value, timestamp) {
-    let option = gauge.getOption();
-    let valueSeries = option.series[0];
-    addValue(gauge.weewxData.dataset, value, timestamp);
-    if (option.series[1] !== undefined) {
-        option.series[1].axisLine.lineStyle.color = getHeatColor(valueSeries.max, valueSeries.min, valueSeries.splitNumber, valueSeries.axisTick.splitNumber, gauge.weewxData.dataset.data);
-    }
-    gauge.setOption(option);
-    updateGaugeValue(value, gauge);
-}
-
-function updateGaugeValue(newValue, gauge) {
-    let option = gauge.getOption();
-    option.series[0].pointer.show = true;
-    let currentValue = option.series[0].data[0].value;
-    if (gauge.isCircular !== undefined && gauge.isCircular && Math.abs(newValue - currentValue) > 180) {
-        let currentAnimationEasingUpdate = option.series[0].animationEasingUpdate;
-        let currentAnimationSetting = option.animation;
-        option.series[0].animationEasingUpdate = 'linear';
-        let toNorth = 360;
-        let fromNorth = 0;
-        if (currentValue < 180) {
-            toNorth = 0;
-            fromNorth = 360;
-        }
-        option.series[0].data[0].value = toNorth;
-        gauge.setOption(option);
-        option.animation = false;
-        option.series[0].data[0].value = fromNorth;
-        gauge.setOption(option);
-        option.animation = currentAnimationSetting;
-        option.series[0].animationEasingUpdate = currentAnimationEasingUpdate;
-        option.series[0].data[0].value = newValue;
-        gauge.setOption(option);
-    } else {
-        option.series[0].data[0].value = newValue;
-    }
-    gauge.setOption(option);
-}
-
-function addValue(dataset, value, timestamp) {
-    let type = dataset.weewxColumn;
-    let intervalStart = getIntervalStart(timestamp, archiveIntervalSeconds * 1000);
-    let data = dataset.data;
-
-    let currentIntervalData = getIntervalData(type, intervalStart);
-    if (type === "windSpeed") {
-        //some stations update windSpeed more often than gust: if current speed > gust, update gust, but only for current gauge value
-        //other values will be updated when regular message arrives
-        let windGustGauge = gauges.windGustGauge;
-        if (windGustGauge !== undefined && value > windGustGauge.getOption().series[0].data[0].value) {
-            setGaugeValue(windGustGauge, value, timestamp);
-        }
-    }
-    currentIntervalData.values.push(value);
-    if (data.length > 0 && data[data.length - 1][0] > intervalStart) {
-        data.pop();
-        value = getIntervalValue(type, currentIntervalData, value);
-    }
-    data.push([timestamp, value]);
-    rotateData(dataset.data);
-}
-
-function getIntervalData(type, intervalStart) {
-    if (intervalData[type] === undefined || intervalData[type].startTime !== intervalStart) {
-        let currentIntervalData = {
-            startTime: intervalStart,
-            values: []
-        };
-        intervalData[type] = currentIntervalData;
-        return currentIntervalData;
-    } else {
-        return intervalData[type];
-    }
-}
-
-function getIntervalValue(type, currentIntervalData, value) {
-    if (type === "windGust") {
-        return getMaxIntervalValue(currentIntervalData, value);
-    }
-    if (type === "windDir" && intervalData.windSpeed !== undefined) {
-        return calcWindDir(currentIntervalData, intervalData.windSpeed);
-    }
-    return getAverageIntervalValue(currentIntervalData, value);
-}
-
-function getMaxIntervalValue(currentIntervalData, value) {
-    let max = value;
-    for (let aValue of currentIntervalData.values) {
-        if (aValue > max) {
-            max = aValue;
-        }
-    }
-    return max;
-}
-
-function getAverageIntervalValue(currentIntervalData, value) {
-    let sum = value;
-    for (let aValue of currentIntervalData.values) {
-        value += aValue;
-    }
-    return value / (currentIntervalData.values.length + 1);
-}
-
-function setAggregatedChartEntry(value, timestamp, aggregateInterval, data, aggregateType, decimals) {
-    if (value === null || value === undefined) {
-        return;
-    }
-    let duration = aggregateInterval * 1000;
-    let intervalStart = getIntervalStart(timestamp, duration) + duration / 2;
-    if (data.length > 0 && data[data.length - 1][0] === intervalStart) {
-        let aggregatedValue;
-        if (aggregateType === AVG) {
-            let valueCount = data[data.length - 1][2];
-            aggregatedValue = (Number.parseFloat(data[data.length - 1][1]) * valueCount + value) / (valueCount + 1);
-        } else {
-            aggregatedValue = Number.parseFloat(data[data.length - 1][1]) + value;
-        }
-        data[data.length - 1][1] = round(aggregatedValue, decimals + 1);
-        data[data.length - 1][2]++;
-    } else {
-        data.push([intervalStart, value, 1]);
-    }
-}
-
-function rotateData(data) {
-    if (data === undefined || data[0] === undefined || data[0][0] === undefined) {
-        return;
-    }
-    while (data.length > 0 && data[0][0] < Date.now() - maxAgeHoursMS) {
-        data.shift();
-    }
-}
-
 function calculateDewpoint(temp, humidity) {
     humidity = Number.parseFloat(humidity) / 100;
     temp = Number.parseFloat(temp);
@@ -387,34 +242,6 @@ function calculateDewpoint(temp, humidity) {
         return 243.12 * ((17.62 * temp) / (243.12 + temp) + Math.log(humidity)) / ((17.62 * 243.12) / (243.12 + temp) - Math.log(humidity));
     }
     return 272.62 * ((22.46 * temp) / (272.62 + temp) + Math.log(humidity)) / ((22.46 * 272.62) / (272.62 + temp) - Math.log(humidity));
-}
-
-function getIntervalStart(timestamp, duration) {
-    return Math.floor((+timestamp) / (+duration)) * (+duration)
-}
-
-function calcWindDir(windDirIntervaldata, windSpeedIntervaldata) {
-    let sumX = 0;
-    let sumY = 0;
-    for (let i = 0; i < windSpeedIntervaldata.values.length; i++) {
-        let windSpeed = windSpeedIntervaldata.values[i];
-        if (windSpeed > 0) {
-            let windDir = (windDirIntervaldata.values[i]) * Math.PI / 180;
-            sumX += Math.cos(windDir) * windSpeed;
-            sumY += Math.sin(windDir) * windSpeed;
-        }
-    }
-    let offset = 0;
-    if (sumX.toFixed(3) === "0.000" && sumY.toFixed(3) === "0.000") { //no windDir, toFixed because of Number precision
-        return NaN;
-    } else if (sumX >= 0) {
-        if (sumY < 0) {
-            offset = 360;
-        }
-    } else {
-        offset = 180;
-    }
-    return (Math.atan(sumY / sumX) * 180 / Math.PI) + offset;
 }
 
 function formatDateTime(timestamp, timezone='local', format=luxon.DateTime.DATETIME_SHORT_WITH_SECONDS) {
@@ -526,10 +353,7 @@ function reloadWeewxData() {
         }
         weewxData = serverData;
         lastGoodStamp = stamp;
-        if (typeof loadGauges === "function") {
-            loadGauges();
-        }
-        loadLiveCharts();
+        loadLiveData();
         appendLiveData();
         showLastUpdate();
     }).catch(function (err) {
@@ -570,20 +394,6 @@ function appendLiveData() {
     for (let dataItem of liveData) {
         updateGaugesAndCharts(dataItem[0], dataItem[1]);
     }
-}
-
-function getValue(obj, path) {
-    if (path === undefined) {
-        return;
-    }
-    let pathArray = path.split(".");
-    let value = obj;
-    for (let i = 0; i < pathArray.length; i++) {
-        if (value !== undefined && value[pathArray[i]] !== undefined) {
-            value = value[pathArray[i]];
-        }
-    }
-    return value;
 }
 
 function log_debug(message) {
@@ -632,21 +442,4 @@ function refreshStationInfoRows() {
         });
         row.classList.toggle("d-none", !anyVisible);
     }
-}
-
-function aggregate(data, aggregateInterval, aggregateType, decimals) {
-    if (aggregateInterval === undefined || aggregateType === undefined) {
-        return data;
-    }
-    let aggregatedData = [];
-    if (data !== null && data !== undefined) {
-        //timestamp needs to be shifted one archive_interval to show the readings in the correct time window
-        let shiftInterval = Number(weewxData.config.archive_interval) * 1000;
-        for (let entry of data) {
-            if (entry[1] !== undefined) {
-                setAggregatedChartEntry(entry[1], entry[0] - shiftInterval, aggregateInterval, aggregatedData, aggregateType, decimals);
-            }
-        }
-    }
-    return aggregatedData;
 }

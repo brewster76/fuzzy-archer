@@ -204,17 +204,26 @@ test("bars span start..end, are clipped and provisional bars are lighter", () =>
     const values = [0, 3600000, 25.4, 1];
     const api = {value: (i) => values[i], coord: ([x, y]) => [x / 10000, 100 - y]};
     const shape = render({coordSys: {}}, api);
-    assert.strictEqual(shape.type, "rect");
-    assert.strictEqual(shape.shape.x, 0);
-    assert.strictEqual(shape.shape.width, 360);
+    assert.strictEqual(shape.type, "group");
+    const [body, edge] = shape.children;
+    assert.strictEqual(body.shape.x, 0);
+    assert.strictEqual(body.shape.width, 359);
+    // the last pixel column is a semi-transparent seam, the bar still spans the whole interval
+    assert.strictEqual(edge.shape.x, 359);
+    assert.strictEqual(edge.shape.width, 1);
+    assert.ok(edge.style.opacity < body.style.opacity);
     // adjacent bars share their edge (no gap), edges are rounded to whole pixels
     values[0] = 3600000; values[1] = 7255000;
     const next = render({coordSys: {}}, api);
-    assert.strictEqual(next.shape.x, 360);
-    assert.strictEqual(next.shape.width, 366);
+    assert.strictEqual(next.children[0].shape.x, 360);
+    assert.strictEqual(next.children[1].shape.x + next.children[1].shape.width, 726);
     values[0] = 0; values[1] = 3600000;
-    assert.ok(Math.abs(shape.shape.height - 25.4) < 1e-9);
-    assert.ok(shape.style.opacity < 1);
+    assert.ok(Math.abs(body.shape.height - 25.4) < 1e-9);
+    assert.ok(body.style.opacity < 1);
+    // narrow bars have no seam
+    values[1] = 30000;
+    assert.strictEqual(render({coordSys: {}}, api).type, "rect");
+    values[1] = 3600000;
     values[2] = NaN;
     assert.strictEqual(render({coordSys: {}}, api), null);
 });

@@ -27,6 +27,7 @@
     const NIGHT_MODIFIER = 0x1a;
     const DAY_NIGHT = "__daynight";
     const PROVISIONAL_OPACITY = 0.45;
+    const BAR_SEAM_OPACITY = 0.8;
     const X_MIN_INTERVAL = {day: 3 * 3600000, week: 86400000};
     const AGGREGATE_LABELS = {
         min: "min",
@@ -386,16 +387,27 @@
             // adjacent bars touch; edges on whole pixels avoid anti-aliased seams between them
             let x = Math.round(Math.min(start[0], end[0]));
             let width = Math.max(Math.round(Math.max(start[0], end[0])) - x, 1);
-            let rect = {x: x, y: Math.min(start[1], end[1]), width: width, height: Math.abs(end[1] - start[1])};
-            let shape = typeof env.clipRect === "function" ? env.clipRect(rect, params.coordSys) : rect;
-            if (!shape) {
+            let y = Math.min(start[1], end[1]);
+            let height = Math.abs(end[1] - start[1]);
+            let opacity = api.value(3) === 1 ? PROVISIONAL_OPACITY : 1;
+            // the last pixel column is semi-transparent: hints at a seam between adjacent bars without a gap
+            let seam = width > 3 ? 1 : 0;
+            let clip = function (rect) {
+                return typeof env.clipRect === "function" ? env.clipRect(rect, params.coordSys) : rect;
+            };
+            let body = clip({x: x, y: y, width: width - seam, height: height});
+            let edge = seam > 0 ? clip({x: x + width - seam, y: y, width: seam, height: height}) : null;
+            let children = [];
+            if (body) {
+                children.push({type: "rect", shape: body, style: {fill: series.color, opacity: opacity}});
+            }
+            if (edge) {
+                children.push({type: "rect", shape: edge, style: {fill: series.color, opacity: opacity * BAR_SEAM_OPACITY}});
+            }
+            if (children.length === 0) {
                 return null;
             }
-            return {
-                type: "rect",
-                shape: shape,
-                style: {fill: series.color, opacity: api.value(3) === 1 ? PROVISIONAL_OPACITY : 1},
-            };
+            return children.length === 1 ? children[0] : {type: "group", children: children};
         };
     }
 

@@ -102,12 +102,77 @@ test("view data: native clipped, aggregates on the wall-clock grid, provisional 
     assert.strictEqual(lc.bucketEnd(3700, 1800, () => 3600), 5400);
 });
 
-test("payload sources come from series payload_key, falling back to gauges", () => {
+test("payload sources: series payload_key before the gauge's, all others detected automatically", () => {
     const s = state();
-    const sources = lc.payloadSources(s, {windDir: {payload_key: "windDir"}});
+    const gauges = {
+        windDir: {observation: "wx/windDir", payload_key: "windDir"},
+        outTemp: {observation: "wx/outTemp", payload_key: "outTemp_F"},
+        wind_radar: {enabled: "true"},
+    };
+    const sources = lc.payloadSources(s, gauges);
     assert.strictEqual(sources["wx/outTemp"].payloadKey, "outTemp_F");
     assert.strictEqual(sources["wx/windSpeed"].payloadKey, "windSpeed_mph");
     assert.strictEqual(sources["wx/windDir"].payloadKey, "windDir");
+    assert.deepStrictEqual(lc.payloadSources(s, {})["wx/windDir"], {auto: true});
+    assert.deepStrictEqual(lc.payloadConflicts(s, gauges), []);
+    const conflicts = lc.payloadConflicts(s, {outTemp: {observation: "wx/outTemp", payload_key: "outTemp_C"}});
+    assert.strictEqual(conflicts.length, 1);
+    assert.match(conflicts[0], /wx\/outTemp/);
+    assert.match(conflicts[0], /using the one of \[Charts\] \[\[temp\]\] \[\[\[outTemp\]\]\]/);
+});
+
+const unitEnv = {
+    canConvert: (from, to) => ["degree_C_To_degree_F", "km_per_hour_To_mile_per_hour", "mbar_To_inHg"].indexOf(from + "_To_" + to) >= 0,
+    convert: (v, from, to) => from === "degree_C" && to === "degree_F" ? v * 1.8 + 32 : (from === "km_per_hour" ? v / 1.609344 : v),
+    sourceUnits: {group_temperature: "degree_F", group_direction: "degree_compass", group_speed: "mile_per_hour", group_rain: "inch"},
+    targetUnit: (g) => ({group_temperature: "degree_C"})[g],
+    compile: (text) => new Function("return " + text)(),
+};
+
+test("payload keys of weewx-mqtt are detected from the observation and its unit", () => {
+    const obs = state().obs;
+    assert.deepStrictEqual(lc.detectPayloadKey(obs["wx/outTemp"], ["outTemp_C", "outTemp_F", "dateTime"], unitEnv),
+        {payloadKey: "outTemp_F", unit: "degree_F"}, "database unit preferred");
+    assert.deepStrictEqual(lc.detectPayloadKey(obs["wx/outTemp"], ["outTemp_C"], unitEnv), {payloadKey: "outTemp_C", unit: "degree_C"});
+    assert.deepStrictEqual(lc.detectPayloadKey(obs["wx/windSpeed"], ["windSpeed_kph", "windSpeed_xyz"], unitEnv),
+        {payloadKey: "windSpeed_kph", unit: "km_per_hour"});
+    assert.deepStrictEqual(lc.detectPayloadKey(obs["wx/windDir"], ["windDir", "windDirection_x"], unitEnv),
+        {payloadKey: "windDir", unit: "degree_compass"}, "unit without label");
+    assert.deepStrictEqual(lc.detectPayloadKey(obs["wx/outTemp"], ["outTemp"], unitEnv), {payloadKey: "outTemp", unit: "degree_F"},
+        "no unit labels: source unit system");
+    assert.strictEqual(lc.detectPayloadKey(obs["wx/outTemp"], ["outTemp_unknown", "outTempBatteryStatus"], unitEnv), null);
+    assert.strictEqual(lc.detectPayloadKey(obs["wx/rain"], ["rainRate_inch_per_hour"], unitEnv), null);
+});
+
+test("payload values in database units: detected, explicit (dotted path) and convertFunction sources", () => {
+    const s = state();
+    const sources = {"wx/outTemp": {auto: true}, "wx/windSpeed": {auto: true}, "wx/windDir": {payloadKey: "wind.dir"},
+        "wx/rain": {payloadKey: "rain_mm", convertFunction: "(v) => v / 10", targetUnit: "cm"}};
+    const env = Object.assign({}, unitEnv, {
+        canConvert: (from, to) => unitEnv.canConvert(from, to) || (from === "cm" && to === "inch"),
+        convert: (v, from, to) => from === "cm" ? v / 2.54 : unitEnv.convert(v, from, to),
+    });
+    const values = lc.payloadValues(s, sources, {outTemp_C: "20", windSpeed_kph: 16.09344, wind: {dir: 90}, rain_mm: 25.4, dateTime: 1}, env);
+    assert.strictEqual(values["wx/outTemp"], 68);
+    assert.ok(Math.abs(values["wx/windSpeed"] - 10) < 1e-9);
+    assert.strictEqual(values["wx/windDir"], 90);
+    assert.ok(Math.abs(values["wx/rain"] - 1) < 1e-9);
+    assert.deepStrictEqual(lc.payloadValues(s, sources, {outTemp_C: null, wind: {}}, env), {});
+    assert.strictEqual(Object.keys(s.autoKeys).length, 2, "detection cached per payload key set");
+});
+
+test("gauge data: newest MQTT value and the shared records, optionally aggregated", () => {
+    const s = state();
+    assert.strictEqual(s.obs["wx/outTemp"].latest, null);
+    lc.addValue(s, "wx/outTemp", 3500, 99);
+    assert.deepStrictEqual(s.obs["wx/outTemp"].latest, {ts: 3500, value: 99}, "needle follows MQTT even if the record is covered");
+    lc.addValue(s, "wx/outTemp", 3610, 56);
+    lc.addValue(s, "wx/outTemp", 3605, 40);
+    assert.deepStrictEqual(s.obs["wx/outTemp"].latest, {ts: 3610, value: 56}, "older values do not move the needle");
+    assert.deepStrictEqual(lc.gaugeSeries(s, "wx/outTemp", 3700 * 1000), [[3000, 50], [3300, 55], [3600, 52], [3900, 48]]);
+    assert.deepStrictEqual(lc.gaugeSeries(s, "wx/rain", 3600 * 1000, {aggregateInterval: 1800, aggregateType: "sum"})
+        .map((p) => [p[0], Math.round(p[1] * 10) / 10]), [[1800, 0.1], [3600, 0.5]]);
+    assert.deepStrictEqual(lc.gaugeSeries(s, "wx/missing", 0), []);
 });
 
 const env = {

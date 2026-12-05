@@ -22,9 +22,9 @@ node --test tests/js
 The browser UI is accepted manually. After installing the skin and running at least one report cycle:
 
 Live:
-- [ ] Live gauges render and update via MQTT as before.
+- [ ] Live gauges render and update via MQTT without `payload_key` (keys detected); the needle shows the newest MQTT value and the heat map matches the Live chart of the same observation.
 - [ ] Live charts (rendered via `periodchartcore.js`): day/night background, tooltips, one min/max pair per day, MQTT values extend the window and update today's min/max.
-- [ ] `weewxData.json` contains `live`, `period_charts`, `period_config`, `period_titles`; gauge data is unchanged.
+- [ ] `weewxData.json` contains `live`, `period_charts`, `period_config`, `period_titles`; each gauge has `observation` (a key in `live.observations`), no `weewxData.<gauge>` series.
 - [ ] A leftover `[LiveCharts]` section logs a warning and is ignored.
 - [ ] Switching Live → Day/Week/Month/Year → Live restores the Live view without reload errors.
 - [ ] No errors in the browser console.

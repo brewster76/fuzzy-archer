@@ -1,7 +1,7 @@
 /*
- * Live view controller: renders the rolling window of weewxData.live (LiveCore) with PeriodChartCore,
- * one ECharts instance per [Charts] chart shown in the Live view (containers "live_<chartId>Chart"
- * in #liveView). MQTT values (site.js) arrive via addPayload().
+ * Live view controller: renders the rolling window of the shared Live data (LiveStore / LiveCore) with
+ * PeriodChartCore, one ECharts instance per [Charts] chart shown in the Live view (containers
+ * "live_<chartId>Chart" in #liveView). MQTT values reach the store via site.js.
  */
 const LiveCharts = (function () {
     "use strict";
@@ -13,7 +13,6 @@ const LiveCharts = (function () {
     const instances = {};   // chartId -> {chart, element, timestamp, hover, hovered, rendered}
     let state = null;
     let chartsConfig = null;
-    let sources = {};
     let renderTimer = null;
     let lastUpdateMs = 0;
 
@@ -32,12 +31,6 @@ const LiveCharts = (function () {
     /** UTC offset (s) of the station time zone at t (s): wall-clock grid of aggregated series. */
     function offsetSeconds(t) {
         return dateTime(t).offset * 60;
-    }
-
-    /** Local day (start, end] (s) containing t: daily min/max markers. */
-    function dayBounds(t) {
-        let start = dateTime(t - 1).startOf("day");
-        return [start.toSeconds(), start.plus({days: 1}).toSeconds()];
     }
 
     function legendSelected(chart) {
@@ -197,85 +190,30 @@ const LiveCharts = (function () {
         }
     }
 
-    /** (Re)loads the server window; called with every weewxData.json. */
-    function load(data) {
+    /** Rebuilds the charts for the newly loaded server window (LiveStore). */
+    function reload() {
         if (renderTimer !== null) {
             clearTimeout(renderTimer);
             renderTimer = null;
         }
-        chartsConfig = data && data.period_charts ? data.period_charts : null;
-        if (chartsConfig === null || !data.live || !data.config) {
+        let data = typeof weewxData !== "undefined" ? weewxData : null;
+        state = LiveStore.state();
+        chartsConfig = state !== null && data && data.period_charts ? data.period_charts : null;
+        if (chartsConfig === null) {
             state = null;
-            chartsConfig = null;
-            buildContainers();
-            return;
         }
-        state = core.createState(data.live, {
-            archiveInterval: data.config.archive_interval,
-            timespan: Number(data.config.timespan || 24) * 3600,
-            chartsConfig: chartsConfig,
-        });
-        sources = core.payloadSources(state, data.gauges);
         buildContainers();
         render();
     }
 
-    function units() {
-        return typeof weewxData !== "undefined" && weewxData ? weewxData : {};
-    }
-
-    /** MQTT value -> database unit of the observation. */
-    function toDatabaseUnit(value, obs, source) {
-        let env = PeriodCharts.env(VIEW);
-        let data = units();
-        let from;
-        if (source.convertFunction !== undefined && source.convertFunction !== null && source.convertFunction !== "") {
-            // convertFunction returns the display unit (as for the gauges)
-            value = new Function("return " + source.convertFunction)()(value);
-            from = source.targetUnit || env.targetUnit(obs.group);
-        } else {
-            from = data.source_unit_system ? data.source_unit_system[obs.group] : undefined;
-        }
-        if (!Number.isFinite(value)) {
-            return NaN;
-        }
-        if (from === undefined || from === null || from === "" || from === obs.unit) {
-            return value;
-        }
-        return env.canConvert(from, obs.unit) ? env.convert(value, from, obs.unit) : value;
-    }
-
-    /** Adds the values of one MQTT payload (timestamp in ms). */
-    function addPayload(timestampMs, payload) {
-        if (state === null || payload === null || typeof payload !== "object") {
-            return;
-        }
-        let ts = timestampMs / 1000;
-        let values = {};
-        for (let key of Object.keys(sources)) {
-            let raw = getValue(payload, sources[key].payloadKey);
-            if (raw === null || raw === undefined || typeof raw === "object") {
-                continue;
-            }
-            let value = toDatabaseUnit(Number.parseFloat(raw), state.obs[key], sources[key]);
-            if (Number.isFinite(value)) {
-                values[key] = value;
-            }
-        }
-        let changed = false;
-        for (let key of Object.keys(values)) {
-            let obs = state.obs[key];
-            let opts = {dayBounds: dayBounds};
-            if (obs.dataType === "windDir") {
-                opts.weight = values[obs.binding + "/windSpeed"];
-            }
-            changed = core.addValue(state, key, ts, values[key], opts) || changed;
-        }
-        if (changed) {
-            lastUpdateMs = Math.max(lastUpdateMs, timestampMs);
+    LiveStore.subscribe(function (event) {
+        if (event.type === "load") {
+            reload();
+        } else if (event.changed && state !== null) {
+            lastUpdateMs = Math.max(lastUpdateMs, event.timestampMs);
             scheduleRender();
         }
-    }
+    });
 
     function resize() {
         let live = container();
@@ -300,8 +238,6 @@ const LiveCharts = (function () {
 
     return {
         instances: instances,
-        load: load,
-        addPayload: addPayload,
         resize: resize,
         state: function () { return state; },
     };
