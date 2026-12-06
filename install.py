@@ -144,3 +144,22 @@ class BootstrapInstaller(setup.ExtensionInstaller):
         print("after an upgrade, old day.html/week.html/month.html/year.html and *.png files")
         print("in the report directory are no longer generated and can be deleted.")
         print("")
+
+    def configure(self, engine):
+        """Called by weectl after the files were copied: stamp the installed skin.conf with the version."""
+        skin_conf = os.path.join(engine.root_dict['SKIN_DIR'], 'Bootstrap', 'skin.conf')
+        if engine.dry_run:
+            engine.printer.out("Fake setting version %s in %s" % (self._version, skin_conf), level=2)
+            return False
+        try:
+            with open(skin_conf, encoding='utf-8', newline='') as f:
+                content = f.read()
+            placeholder = 'version = ${version}'
+            if placeholder in content:
+                content = content.replace(placeholder, 'version = ' + self._version)
+                with open(skin_conf, 'w', encoding='utf-8', newline='') as f:
+                    f.write(content)
+                engine.printer.out("Set version %s in %s" % (self._version, skin_conf), level=2)
+        except OSError as e:
+            engine.printer.out("Could not set version in %s: %s" % (skin_conf, e))
+        return False
