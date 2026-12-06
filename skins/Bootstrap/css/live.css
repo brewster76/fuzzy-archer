@@ -172,3 +172,9 @@ h3 small {
 section {
   scroll-margin-top: 74px;
 }
+/* Keep the page tall enough while period charts load, so the menu stays scrolled to the top. */
+@media (max-width: 767.98px) {
+  #periodView {
+    min-height: 100vh;
+  }
+}
