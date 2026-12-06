@@ -14,7 +14,7 @@ def loader():
 
 class BootstrapInstaller(setup.ExtensionInstaller):
     _skin_conf_files = ['Bootstrap/skin.conf']
-    _version="4.4"
+    _version="5.0"
 
     def __init__(self):
         files=[('skins/Bootstrap',
