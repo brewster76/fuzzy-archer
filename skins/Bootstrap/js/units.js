@@ -126,7 +126,7 @@ function convert(itemConfig, value) {
     }
 
     let sourceUnit = weewxData.source_unit_system[itemConfig.obs_group];
-    if (sourceUnit === undefined && sourceUnit !== null && sourceUnit !== "") {
+    if (sourceUnit === undefined && sourceUnit !== "") {
         return value;
     }
 
@@ -359,6 +359,27 @@ function degree_F_To_degree_C(value) {
 function degree_C_To_degree_F(value) {
     return (value * 9 / 5) + 32;
 }
+
+// group_elapsed / group_deltatime / group_interval, group_power, group_energy: linear factors (as in
+// weewx.units) to a base unit per group; defines the global <from>_To_<to> functions for every pair.
+(function () {
+    let factorGroups = [
+        {second: 1, minute: 60, hour: 3600, day: 86400},
+        {watt: 1, kilowatt: 1000},
+        {watt_second: 1, watt_hour: 3600, kilowatt_hour: 3.6e6, mega_joule: 1e6},
+    ];
+    for (let factors of factorGroups) {
+        for (let from of Object.keys(factors)) {
+            for (let to of Object.keys(factors)) {
+                let name = from + "_To_" + to;
+                if (from !== to && typeof globalThis[name] !== "function") {
+                    let factor = factors[from] / factors[to];
+                    globalThis[name] = function (value) { return value * factor; };
+                }
+            }
+        }
+    }
+})();
 
 function getUnitString(shownValue, unit) {
     if (unit === undefined) {
