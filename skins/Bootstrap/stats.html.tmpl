@@ -33,6 +33,10 @@
                 </tr>
                 </thead>
                 <tbody class="table-group-divider">
+                ## since_ever / show_time / show_today at observation level are defaults for all aggregates
+                #set $obs_since_ever = str($statsItem.get('since_ever', 'true')).strip().lower() != 'false'
+                #set $obs_show_time = str($statsItem.get('show_time', 'true')).strip().lower() != 'false'
+                #set $obs_show_today = str($statsItem.get('show_today', 'true')).strip().lower() != 'false'
                 #for $aggregate_type, $aggregate_type_item in $statsItem.items()
                     #if isinstance($aggregate_type_item, dict)
                         #set $aggregate_type_time = $aggregate_type + 'time'
@@ -52,20 +56,24 @@
                         #elif $aggregate_type == 'minmax'
                             #set $text = 'Lowest maximum'
                         #end if
-                        #set $since_ever = True
-                        #if 'since_ever' in $aggregate_type_item and $aggregate_type_item.since_ever.lower == 'false'
-                            #set $since_ever = False
+                        #set $since_ever = $obs_since_ever
+                        #if 'since_ever' in $aggregate_type_item
+                            #set $since_ever = str($aggregate_type_item['since_ever']).strip().lower() != 'false'
                         #end if
-                        #set $show_time = True
-                        #if 'show_time' in $aggregate_type_item and $aggregate_type_item.show_time.lower == 'false' or $aggregate_type in ["sum"]
+                        #set $show_time = $obs_show_time
+                        #if 'show_time' in $aggregate_type_item
+                            #set $show_time = str($aggregate_type_item['show_time']).strip().lower() != 'false'
+                        #end if
+                        ## only these aggregates have a matching <aggregate>time tag in WeeWX
+                        #if $aggregate_type not in ['max', 'min', 'maxmin', 'minmax', 'maxsum', 'minsum', 'first', 'last']
                             #set $show_time = False
                         #end if
-                        #set $show_today = True
-                        #if 'show_today' in $aggregate_type_item and $aggregate_type_item.show_today.lower == 'false'
-                            #set $show_today = False
+                        #set $show_today = $obs_show_today
+                        #if 'show_today' in $aggregate_type_item
+                            #set $show_today = str($aggregate_type_item['show_today']).strip().lower() != 'false'
                         #end if
 
-                        #set $cols = [[$day($data_binding=$binding), $show_today, "%X"], [$week($data_binding=$binding), True, "%x"], [$month($data_binding=$binding), True, "%x"], [$year($data_binding=$binding), True, "%x"], [$alltime($data_binding=$binding), $since_ever, "%x"]]
+                        #set $cols = [[$day($data_binding=$binding), $show_today, "%X", "day"], [$week($data_binding=$binding), True, "%x", "week"], [$month($data_binding=$binding), True, "%x", "month"], [$year($data_binding=$binding), True, "%x", "year"], [$alltime($data_binding=$binding), $since_ever, "%x", "since_ever"]]
                         <tr>
                             <th>$gettext($text)</th>
                             #for $col in $cols
@@ -74,11 +82,11 @@
                                         $getattr($getattr($col[0], $obs_type), $aggregate_type)
                                         #if $show_time
                                             <br><span class="statsTime">
-                                            #if $aggregate_type in ['max', 'min', 'maxmin', 'minmax', 'maxsum', 'minsum', 'minavg', 'maxavg']
+                                            #if $aggregate_type in ['max', 'min', 'maxmin', 'minmax', 'maxsum', 'minsum']
                                                 #set $format = $col[2]
-                                                #set $dailyContext = "daily_aggr_" + $col[0].context
+                                                #set $dailyContext = "daily_aggr_" + $col[3]
                                                 #if $aggregate_type in ['max', 'min', 'maxmin', 'minmax']
-                                                    #set $dailyContext = "daily_ext_" + $col[0].context
+                                                    #set $dailyContext = "daily_ext_" + $col[3]
                                                 #end if
                                                 #if $dailyContext in $Units.TimeFormats
                                                     #set $format = $Units.TimeFormats[$dailyContext]
@@ -87,8 +95,8 @@
                                             #else
                                                 $getattr($getattr($col[0], $obs_type), $aggregate_type_time)
                                             #end if
+                                            </span>
                                         #end if
-                                        </span>
                                     #end if
                                 </td>
                             #end for

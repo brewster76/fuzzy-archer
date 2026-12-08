@@ -1,6 +1,6 @@
 Theme for WeeWX weather station software.
 ============
-Gauge and Chart graphics showing current conditions.
+Interactive Gauge and Chart graphics showing current conditions, historic data in rolling week/month/year timespans, as well as optionally historic data for every day/week/month/year of the stations' history.
 
 |                                                English example                                                |  German example with combined line/bar chart and scatter chart|
 |:-------------------------------------------------------------------------------------------------------------:|:-------------------------:|
@@ -18,18 +18,10 @@ Interactive charts showing conditions over a timespan
 
 
 MQTT enabled Gauges and charts - live weather data! 
-(Live data needs extra extensions and configurations for publishing and subscribing MQTT messages and topics) see: https://github.com/brewster76/fuzzy-archer/wiki/MQTT-setup
+(Live data needs extra extensions and configurations for publishing and subscribing MQTT messages and topics) see: [MQTT configuration](docs/configuration/mqtt.md)
 
-An optional wind-direction radar can be enabled with `enabled = true` in `[LiveGauges][[wind_radar]]`. It shows
-the mean wind speed and maximum gust for N, NO, O, SO, S, SW, W and NW over the configured Live timespan.
-The default is `false`; when enabled, the required wind observations are generated even if their gauges are
-not listed in `live_gauge_items`. MQTT sources should provide the `windDir`, `windSpeed` and `windGust` values
-(detected automatically, see below); the radar uses the archive records of the Live window. Direction labels use
-the selected locale's `[Units][[Ordinates]] directions`; series names use `[Labels][[Generic]] windSpeed` and
-`windGust`. Hovering a direction label shows only that direction's speed and gust; clicking a label pins the
-tooltip until another direction label or an empty area of the radar is clicked.
-The two radar series colors can be customized in `[LiveGauges][[wind_radar]]` with `wind_speed_color` and
-`wind_gust_color` (CSS color values); they default to `#428bca` and `#b44242`.
+An optional wind-direction radar shows the mean wind speed and maximum gust per compass direction over the Live
+timespan, see [Gauges: Wind radar](docs/configuration/gauges.md#wind-radar).
 
 Statistics: daily/weekly/monthly/yearly/alltime, highs/lows, ...
 
@@ -46,7 +38,9 @@ Available in multiple languages. Help wanted! We need native speakers to check o
 - dutch
 - thai
 
-Read the upgrading guides in the wiki, if you already have an older version installed: https://github.com/brewster76/fuzzy-archer/wiki
+Configuration: see the [configuration documentation](docs/configuration/README.md).
+
+There are a couple of breaking changes with this version. It is recommended to start over with a new install and then customize your configs step by step.
 
 New in the next version (unreleased):
 - Day / Week / Month / Year are now interactive ECharts views inside the Live page (`index.html#day`, `#week/20261116`,
@@ -81,109 +75,4 @@ New in the next version (unreleased):
 - Requires WeeWX 5.5 or newer.
 - File formats and behaviour are specified in [docs/historic-data-contract.md](docs/historic-data-contract.md).
 
-New in v4.5:
-- Upgraded dependencies
-  - pyephem is deprecated and now skyfield is used for day/night background in Live Charts
-  - configuration for ephemeris file
-  - make sure you install skyfield, if you want day/night background in Live Charts
-  - there is a [weewx-skyfield-almanac](https://github.com/roe-dl/weewx-skyfield-almanac) extension for WeeWX
-    - If you chose to install weewx-skyfield-almanac, it may be a good idea to use the same ephemeris file download location
-- More predefined config examples for [HistoryReport]
-- Additional norwegian translations (thx to @[Aslak Vaa](https://github.com/aslak47))
-- Additional czech translations (thx to @[Jiri Dobry](https://github.com/dobryj))
-- Additional italian translations (thx to @[Claudio Baldari](https://github.com/bald982))
-
-- Fixed issues
-    - https://github.com/brewster76/fuzzy-archer/issues/200 (thx to @[WernerKr](https://github.com/WernerKr))
-
-Change list: https://github.com/brewster76/fuzzy-archer/compare/v4.4...v4.5
-
-New in v4.4:
-
-- Upgraded dependencies
-- New Features
-  - Support for all-time summaries for months and years on history page (https://github.com/brewster76/fuzzy-archer/issues/69)
-  - Images section for StationInfo Panel (https://github.com/brewster76/fuzzy-archer/discussions/173) (thx to @[dcapslock](https://github.com/dcapslock))
-  - Nav dropdown submenus (https://github.com/brewster76/fuzzy-archer/pull/174) (thx to @[dcapslock](https://github.com/dcapslock))
-  - Optional ordinate directions for windDir gauge (https://github.com/brewster76/fuzzy-archer/commit/fc995fe95b1949a9a6c41d24cd2016a08daa98db) (thx to @[dcapslock](https://github.com/dcapslock)) 
-- Fixed issues
-  - https://github.com/brewster76/fuzzy-archer/issues/167 (thx to @[dcapslock](https://github.com/dcapslock))
-  - https://github.com/brewster76/fuzzy-archer/issues/169 (thx to @[dcapslock](https://github.com/dcapslock))
-  - https://github.com/brewster76/fuzzy-archer/issues/163 (thx to @[dcapslock](https://github.com/dcapslock))
-  - https://github.com/brewster76/fuzzy-archer/issues/187 (thx to @[claudobahn](https://github.com/claudobahn))
-  - https://github.com/brewster76/fuzzy-archer/issues/188 (thx to @[claudobahn](https://github.com/claudobahn))
-  - https://github.com/brewster76/fuzzy-archer/issues/191 (thx to @[claudobahn](https://github.com/claudobahn))
-
-Many thanks to all contributors for your open eyes, discussion inputs, PRs, filing issues! Namely @[Aslak Vaa](https://github.com/aslak47) for this version.
-
-Change list: https://github.com/brewster76/fuzzy-archer/compare/v4.3...v4.4
-
-New in v4.3:
-
-- Upgraded dependencies
-- WeeWX 5.1 and above supports configuration of an individual locale for each report
-- Fixed issues
-  - https://github.com/brewster76/fuzzy-archer/issues/137
-  - https://github.com/brewster76/fuzzy-archer/issues/140
-  - https://github.com/brewster76/fuzzy-archer/issues/141
-  - https://github.com/brewster76/fuzzy-archer/issues/143
-  - https://github.com/brewster76/fuzzy-archer/issues/146
-  - https://github.com/brewster76/fuzzy-archer/issues/144
-  - https://github.com/brewster76/fuzzy-archer/issues/152
-  - https://github.com/brewster76/fuzzy-archer/issues/153
-  - https://github.com/brewster76/fuzzy-archer/issues/154
-- New norwegian translation (thx to @[Aslak Vaa](https://github.com/aslak47))
-- Added feature to configure gauge needle behaviour with null or missing data (thx to @[claudobahn](https://github.com/claudobahn))
-- New default symbol for shipped lightning chart.
-- symbolSize is configurable, even with a JS function (see shipped lightning chart configs)
-- Other smaller fixes
-
-Change list: https://github.com/brewster76/fuzzy-archer/compare/v4.2...v4.3
-
-New in v4.2:
-
-- Upgraded dependencies
-- Overhaul of the UI, optimizations for mobile devices, more compact on mobile devices
-- Navbar is fixed on top, faster and easier navigation especially on mobile devices
-- Introduced Bootstrap Icons (https://icons.getbootstrap.com/)
-- History: redundant specification of maxvalues for colors was removed, remove them from your custom configs (leaving them will still work, but is of no use)
-- Support for customizing report data JSON in front end
-- Fixed async refresh for sum aggregation in live charts
-- Config option for axis intervals
-- Config option for station info items
-- Moon phase, sunrise/set, rain summaries, uptime is now updated asyncronously every archive_interval
-- Added rain summaries in station info
-
-New in v4.1:
-
-- Mixed charts: you can now mix "line" series with "bar" series. A mixed radiation/UV chart is already in the configs, you can enable it by adding it to live_chart_items
-- New chart type "scatter". A scatter chart for lightning strikes and distance is already in the configs, you can enable it by adding it to live_chart_items
-- Configurable custom pages
-- Configurable news items
-- More config options for charts
-- Gauges, charts, stats and history items are now shown and ordered explicitly using a configuration list.
-- Mulit-language linking support: you can switch languages vie dropdown in multi-language installations
-- localization throughout charts and gauges (the stats and history page still depends on the systems locale, see https://github.com/weewx/weewx/issues/867)
-- Bugfixes and enhancements
-
-New in v4.0:
-
-- Complete and thorough overhaul of the skin, many breaking changes. It is recommended to start over with a fresh install
-- This skin used to consist of three skins, now reduced to one
-- Localization is now done the WeeWX way
-- Less and easier configuration
-- Many customizations can now be done by configuration only, no more need to touch the templates
-- Day/night background in Live Charts (needs pyephem installed)
-- Bug fixes and other enhancements
-
 ![Example_Rif](https://kainzbauer.net/example_rif.png)
-
-See it in action (legacy v2.x): [dajda.net](http://dajda.net/)
-
-Gauge with 3 Needles / Markers examples:
-
-![Example 1](https://github.com/danimaciasperea/fuzzy-archer/blob/master/curImpTempGauge.png)
-
-![Example 2](https://github.com/danimaciasperea/fuzzy-archer/blob/master/inTempGauge.png)
-
-Frequently asked questions: [here](https://github.com/brewster76/fuzzy-archer/issues?q=label%3AFAQ+)

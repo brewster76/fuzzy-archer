@@ -33,7 +33,6 @@ try:
     from weeutil.weeutil import accumulateLeaves
 except ImportError:
     from weeutil.config import accumulateLeaves
-from weeutil.config import merge_config
 from weeutil.weeutil import to_bool
 from weeutil.weeutil import TimeSpan
 from datetime import datetime, timedelta
@@ -143,18 +142,10 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
     def setup(self):
         self.json_dict = self.skin_dict['JSONGenerator']
         self.gauge_dict = self.skin_dict['LiveGauges']
+        # the skin dictionary is already merged by the report engine (skin.conf, [[Defaults]], report section)
         self.units_dict = self.skin_dict['Units']
-        try:
-            merge_config(self.units_dict, self.config_dict['StdReport']['Defaults']['Units'])
-        except KeyError as keyError:
-            log.debug("JSONGenerator: Could not merge ['StdReport']['Defaults']['Units'] because '%s' is missing" % keyError.args[0])
-        
         self.labels_dict = self.skin_dict['Labels']
-        try:
-            merge_config(self.labels_dict, self.config_dict['StdReport']['Defaults']['Labels'])
-        except KeyError as keyError:
-            log.debug("JSONGenerator: Could not merge ['StdReport']['Defaults']['Labels'] because '%s' is missing" % keyError.args[0])
-        
+
         self.frontend_data = {}
 
         # Create a converter to get this into the desired units

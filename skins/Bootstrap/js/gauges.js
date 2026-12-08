@@ -409,7 +409,7 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
         }
     }
     let option = {
-        animation: weewxData.animation === undefined || !weewxData.animation.toLowerCase() === "false",
+        animation: parseBooleanDefaultTrue(weewxData.animation),
         animationDurationUpdate: 750,
         series: [{
             name: name,

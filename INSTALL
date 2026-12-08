@@ -22,12 +22,13 @@ Basic installation - The easy way
 
 Web content is stored in public_html/Bootstrap, if not specified otherwise.
 
-3) Set the page title and page footer through the "Page Title" and "Footer Text" key in the [Texts] section of skins/Bootstrap/lang/xx.conf.
+3) Set the page title and page footer through the "Page Title" and "Footer text" keys in [StdReport][[Defaults]][[[Texts]]] (or the report section) of weewx.conf, see docs/configuration/fundamentals.md.
 
-    If you want to have any other tags availabe to the templates, add them in [Extras] in skin.conf:
-    [Extras]
-
-        location_href = ["#" for nothing, or a hyperlink to some more information on your location]
+    If you want to have any other tags available to the templates, add them in [Extras] in weewx.conf:
+    [StdReport]
+        [[Defaults]]
+            [[[Extras]]]
+                location_href = ["#" for nothing, or a hyperlink to some more information on your location]
 
 4) Installing multiple languages at the same time
 
