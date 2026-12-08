@@ -13,6 +13,7 @@
         #include "livegauges.html.inc"
         <!-- Stats panel -->
         <div id="${global_main_panel_id}" class="${global_main_panel_classes}">
+            <div class="table-responsive">
             <table class="table table-hover statsTable">
             #for $obs_type in $stats_items
                 #set $statsItem = $Stats.get($obs_type, {})
@@ -98,6 +99,7 @@
                 #end if
             #end for
             </table>
+            </div>
         </div>
     </div>
     #include "foot.html.inc"

@@ -114,6 +114,16 @@ caption {
 .statsTable {
   font-size: calc(9px + 0.4vw);
 }
+/* Narrow screens (phones/tablets in portrait): tighter cells so all six columns fit. */
+@media (max-width: 767.98px) {
+  .statsTable > :not(caption) > * > * {
+    padding: 0.3rem 0.2rem;
+  }
+  .statsTable .statsHeader {
+    font-size: calc(12px + 0.3vw);
+    overflow-wrap: anywhere;
+  }
+}
 .chartTimestamp {
   position: absolute;
   bottom: 5px;
