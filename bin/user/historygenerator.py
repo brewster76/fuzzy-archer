@@ -1,7 +1,9 @@
 #
 # Copyright (c) 2013-2016  Nick Dajda <nick.dajda@gmail.com>
 #
-# Distributed under the terms of the GNU GENERAL PUBLIC LICENSE
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Distributed under the terms of the GNU General Public License, version 2 or (at your
+# option) any later version. See the file LICENSE for your rights.
 #
 """Extends the Cheetah generator search list to add html historic data tables in a nice color scheme.
 

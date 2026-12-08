@@ -520,7 +520,7 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
     }
     return option;
 }
-$(window).on('resize', function () {
+window.addEventListener('resize', function () {
     for (let gaugeId of Object.keys(gauges)) {
         let gauge = gauges[gaugeId];
         if (gauge != null && gauge != undefined) {

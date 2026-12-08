@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-#    See the file LICENSE.txt for your rights.
+#    SPDX-License-Identifier: GPL-2.0-or-later
+#    Distributed under the terms of the GNU General Public License, version 2 or (at your
+#    option) any later version. See the file LICENSE for your rights.
 #    Author: Michael Kainzbauer (github: mkainzbauer)
 """calculates events (before sunrise, before sunset, end of twilight, start of twilight for the
  given timespan and angle
@@ -182,14 +184,14 @@ _approximation_logged = False
 def compute_sun_events(start_ts, end_ts, lon, lat, elev, path, ephemeris, angle):
     """Sun events with skyfield when available, otherwise (or when skyfield fails) approximated."""
     global _approximation_logged
-    #if api is not None:
-    #    try:
-    #        os.makedirs(path, exist_ok=True)
-    #        return SunEvents(start_ts, end_ts, lon, lat, elev, path, ephemeris).get_transits(angle)
-    #    except Exception as e:
-    #        log.warning("skyfield sun events failed, using approximation: %s: %s", type(e).__name__, e)
-    #elif not _approximation_logged:
-    #    log.info("skyfield not found: day/night backgrounds use an approximated sun position")
-    #    _approximation_logged = True
+    if api is not None:
+        try:
+            os.makedirs(path, exist_ok=True)
+            return SunEvents(start_ts, end_ts, lon, lat, elev, path, ephemeris).get_transits(angle)
+        except Exception as e:
+            log.warning("skyfield sun events failed, using approximation: %s: %s", type(e).__name__, e)
+    elif not _approximation_logged:
+        log.info("skyfield not found: day/night backgrounds use an approximated sun position")
+        _approximation_logged = True
     return ApproxSunEvents(start_ts, end_ts, lon, lat).get_transits(angle)
 

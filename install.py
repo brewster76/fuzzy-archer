@@ -3,6 +3,10 @@
 # Based on installer for xstats
 #
 # Configured by Nick and Michael to install bootstrap skin, 2014-2023
+#
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Distributed under the terms of the GNU General Public License, version 2 or (at your
+# option) any later version. See the file LICENSE for your rights.
 
 import os.path
 import configobj
@@ -74,7 +78,6 @@ class BootstrapInstaller(setup.ExtensionInstaller):
             'skins/Bootstrap/js/echarts_i18n/langNL.js',
             'skins/Bootstrap/js/echarts_i18n/langTH.js',
             'skins/Bootstrap/js/echarts_i18n/langZH.js',
-             'skins/Bootstrap/js/jquery.min.js',
             'skins/Bootstrap/js/gauges.js',
             'skins/Bootstrap/js/livecharts.js',
             'skins/Bootstrap/js/livecore.js',
@@ -91,6 +94,22 @@ class BootstrapInstaller(setup.ExtensionInstaller):
             'skins/Bootstrap/js/site.js',
             'skins/Bootstrap/js/units.js',
             'skins/Bootstrap/js/windradarcore.js']),
+           ('skins/Bootstrap/license/Bootstrap',
+            ['skins/Bootstrap/license/Bootstrap/LICENSE']),
+           ('skins/Bootstrap/license/Bootstrap-icons',
+            ['skins/Bootstrap/license/Bootstrap-icons/LICENSE']),
+           ('skins/Bootstrap/license/echarts',
+            ['skins/Bootstrap/license/echarts/LICENSE',
+             'skins/Bootstrap/license/echarts/LICENSE-d3',
+             'skins/Bootstrap/license/echarts/NOTICE']),
+           ('skins/Bootstrap/license/zrender',
+            ['skins/Bootstrap/license/zrender/LICENSE']),
+           ('skins/Bootstrap/license/luxon',
+            ['skins/Bootstrap/license/luxon/LICENSE.md']),
+           ('skins/Bootstrap/license/mqttjs',
+            ['skins/Bootstrap/license/mqttjs/LICENSE.md',
+             'skins/Bootstrap/license/mqttjs/THIRD-PARTY-NOTICES.txt',
+             'skins/Bootstrap/license/mqttjs/jspm-core.LICENSE']),
            ('skins/Bootstrap/lang',
             ['skins/Bootstrap/lang/ca.conf',
              'skins/Bootstrap/lang/cz.conf',

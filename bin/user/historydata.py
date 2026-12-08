@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-#    See the file LICENSE.txt for your rights.
+#    SPDX-License-Identifier: GPL-2.0-or-later
+#    Distributed under the terms of the GNU General Public License, version 2 or (at your
+#    option) any later version. See the file LICENSE for your rights.
 """Report generator for the period views: writes the running calendar periods (current/*) and the
 rolling windows (rolling/*) plus current.json. Completed periods are written by the backfill worker.
 

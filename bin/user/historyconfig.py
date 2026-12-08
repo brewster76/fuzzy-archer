@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-#    See the file LICENSE.txt for your rights.
+#    SPDX-License-Identifier: GPL-2.0-or-later
+#    Distributed under the terms of the GNU General Public License, version 2 or (at your
+#    option) any later version. See the file LICENSE for your rights.
 """Resolution of the [Charts] skin configuration into per-view series and observation plans.
 
 One configuration serves the Live view (rolling window, data in weewxData.json, updated via MQTT) and

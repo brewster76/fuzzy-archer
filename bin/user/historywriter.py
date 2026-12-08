@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-#    See the file LICENSE.txt for your rights.
+#    SPDX-License-Identifier: GPL-2.0-or-later
+#    Distributed under the terms of the GNU General Public License, version 2 or (at your
+#    option) any later version. See the file LICENSE for your rights.
 """Atomic publication of period files, current.json and the segmented manifest; worker lock and retry state.
 
 No WeeWX dependencies. See docs/historic-data-contract.md, sections 2, 4, 5 and 7.

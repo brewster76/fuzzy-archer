@@ -73,6 +73,20 @@ New in the next version (unreleased):
 - Day/night chart backgrounds no longer require skyfield: without it (or if skyfield fails) the sun position is
   approximated in pure Python (event times within about 20 s). skyfield is still used when installed.
 - Requires WeeWX 5.5 or newer.
+- jQuery is no longer bundled (it was only used for one resize handler). Bootstrap 5.3.9, Bootstrap Icons 1.13.2 and
+  MQTT.js 5.17.0 are bundled; the licenses of all bundled libraries are installed and published in `license/`.
 - File formats and behaviour are specified in [docs/historic-data-contract.md](docs/historic-data-contract.md).
 
 ![Example_Rif](https://kainzbauer.net/example_rif.png)
+
+License
+-------
+Copyright (C) Nick Dajda, Michael Kainzbauer and other contributors.
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation; either version 2 of the License, or (at your option) any later
+version (SPDX: `GPL-2.0-or-later`). See [LICENSE](LICENSE) for the text of the GNU General Public License version 2.
+
+The skin bundles third-party libraries under their own licenses; see [skins/Bootstrap/license](skins/Bootstrap/license):
+Bootstrap and Bootstrap Icons (MIT), Apache ECharts (Apache-2.0, includes ZRender, BSD-3-Clause), Luxon (MIT),
+MQTT.js (MIT, with the notices of its bundled dependencies).

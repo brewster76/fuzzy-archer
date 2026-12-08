@@ -1,6 +1,3 @@
-<!-- jQuery (necessary for Bootstrap's JavaScript plugins) -->
-<script src="js/jquery.min.js?v=$js_mtime"></script>
-<!-- Include all compiled plugins (below), or include individual files as needed -->
 <script src="js/bootstrap.bundle.min.js?v=$js_mtime"></script>
 <script src="js/mqtt.min.js?v=$js_mtime"></script>
 <script src="js/units.js?v=$js_mtime"></script>

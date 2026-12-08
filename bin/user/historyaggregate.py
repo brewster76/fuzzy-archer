@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-#    See the file LICENSE.txt for your rights.
+#    SPDX-License-Identifier: GPL-2.0-or-later
+#    Distributed under the terms of the GNU General Public License, version 2 or (at your
+#    option) any later version. See the file LICENSE for your rights.
 """Computation of period file content (series, statistics, coverage, sun events) from the WeeWX database.
 
 See docs/historic-data-contract.md, sections 1 and 3. Any database/xtypes error propagates to the
