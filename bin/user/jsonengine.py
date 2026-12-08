@@ -92,35 +92,50 @@ def live_observation_specs(config, gauges):
     return observations
 
 
+def _add_payload_source(sources, obs_key, origin, options):
+    payload_key = str(options.get('payload_key') or '').strip()
+    if payload_key:
+        source = (payload_key, str(options.get('convertFunction') or '').strip())
+        sources.setdefault(obs_key, []).append((origin, source))
+
+
+def _format_payload_source(origin, source):
+    payload_key = source[0]
+    converter = ", convertFunction" if source[1] else ""
+    return "%s: payload_key = %s%s" % (origin, payload_key, converter)
+
+
+def _payload_conflict_message(obs_key, entries):
+    used = entries[0]
+    sources = ", ".join(_format_payload_source(origin, source)
+                         for origin, source in entries)
+    return ("observation %s has different MQTT sources (payload_key / convertFunction): %s; "
+            "using the one of %s" % (obs_key, sources, used[0]))
+
+
 def payload_conflicts(config, gauge_dict, gauges):
     """Messages for observations configured with different explicit MQTT sources (payload_key /
     convertFunction) in the Live series of [Charts] and in [LiveGauges]. The browser uses the first Live
     series, else the first gauge."""
-    from user.historyconfig import LIVE, observation_key
+    from user.historyconfig import LIVE
     sources = {}
 
-    def add(obs_key, origin, options):
-        payload_key = str(options.get('payload_key') or '').strip()
-        if payload_key:
-            source = (payload_key, str(options.get('convertFunction') or '').strip())
-            sources.setdefault(obs_key, []).append((origin, source))
-
     for chart in config.charts:
-        if not chart.shown_in(LIVE):
-            continue
-        for s in chart.series:
-            add(s.views[LIVE].obs_key, "[Charts] [[%s]] [[[%s]]]" % (chart.chart_id, s.series_id), s.options)
+        if chart.shown_in(LIVE):
+            for series in chart.series:
+                origin = "[Charts] [[%s]] [[[%s]]]" % (chart.chart_id, series.series_id)
+                _add_payload_source(sources, series.views[LIVE].obs_key, origin, series.options)
+
     for gauge, spec in gauges.items():
-        add(spec['observation'], "[LiveGauges] [[%s]]" % gauge, gauge_dict.get(gauge) or {})
+        origin = "[LiveGauges] [[%s]]" % gauge
+        _add_payload_source(sources, spec['observation'], origin,
+                            gauge_dict.get(gauge) or {})
+
     messages = []
     for obs_key, entries in sources.items():
-        if len({source for _, source in entries}) > 1:
-            used = entries[0]
-            messages.append("observation %s has different MQTT sources (payload_key / convertFunction): %s; "
-                            "using the one of %s" % (obs_key, ", ".join(
-                                "%s: payload_key = %s%s" % (origin, source[0],
-                                                            ", convertFunction" if source[1] else "")
-                                for origin, source in entries), used[0]))
+        distinct_sources = {source for _, source in entries}
+        if len(distinct_sources) > 1:
+            messages.append(_payload_conflict_message(obs_key, entries))
     return messages
 
 
@@ -323,64 +338,102 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
                 fp.write('{"lastGoodStamp":"' + str(self.lastGoodStamp) + '"}')
 
     def get_station_timezone(self):
-        station_timezone = None
-        if get_localzone_name is not None:
-            # return IANA timezone, or fallback, using tzlocal
-            # get_localzone_name can raise an exception if TZ environment variable is set to something it does not understand
-            try:
-                station_timezone = get_localzone_name()
-            except zoneinfo.ZoneInfoNotFoundError as err:
-                log.debug("tzlocal get_localzone_name execption. Will fallback to UTC offset: %s", err)
-        else:
-            log.warning("tzlocal not installed. Will fallback to UTC offset for station timezone")
-        
-        if station_timezone is None:
-            station_timezone = utc_offset_string(datetime.now().astimezone().utcoffset().total_seconds())
-        
-        return station_timezone
+        station_timezone = _detected_station_timezone()
+        if station_timezone is not None:
+            return station_timezone
+        return utc_offset_string(datetime.now().astimezone().utcoffset().total_seconds())
+
+
+def _detected_station_timezone():
+    if get_localzone_name is None:
+        log.warning("tzlocal not installed. Will fallback to UTC offset for station timezone")
+        return None
+    return _local_timezone_name()
+
+
+def _local_timezone_name():
+    try:
+        return get_localzone_name()
+    except zoneinfo.ZoneInfoNotFoundError as error:
+        log.debug("tzlocal get_localzone_name exception. Will fallback to UTC offset: %s", error)
+        return None
 
 
 LIVE_SUN_EVENT_MARGIN = 6 * 3600
 
 
-def live_observation(db_binder, spec, zone, start, end):
-    """One entry of weewxData.live.observations: native points [[start, end, value], ...] in database
-    units and, if requested, the min/max of every local calendar day touching (start, end]."""
-    from user.historyaggregate import native_series, standard_unit, _statistic_value
-    data_type = spec['data_type']
+def _live_database_manager(db_binder, binding):
     try:
-        manager = db_binder.get_manager(spec['data_binding'])
+        return db_binder.get_manager(binding)
     except Exception:
-        log.exception("JSONGenerator: could not get db_manager for binding %s", spec['data_binding'])
+        log.exception("JSONGenerator: could not get db_manager for binding %s", binding)
         return None
-    try:
-        points, unit, group = native_series(manager, data_type, start, end)
-    except (weewx.UnknownType, weewx.UnknownAggregation) as e:
-        log.warning("JSONGenerator: '%s' is not in the database, sending no Live data for it (%s: %s)"
-                    % (data_type, type(e).__name__, e))
-        points = []
-        unit, group = standard_unit(manager, data_type)
-    extremes = []
-    if spec.get('extremes') and points:
-        day = zone.local(start).date()
-        while True:
-            day_start = zone.day_start(day)
-            if day_start >= end:
-                break
-            day_end = zone.day_start(day + timedelta(days=1))
-            entry = {'start': day_start, 'end': day_end}
-            span = TimeSpan(day_start, day_end)
-            for name in ('min', 'max'):
-                entry[name] = None
-                if name in spec['extremes']:
-                    try:
-                        entry[name] = _statistic_value(manager, data_type, name, span, span)[1]
-                    except (weewx.UnknownType, weewx.UnknownAggregation):
-                        pass
-            extremes.append(entry)
-            day += timedelta(days=1)
+
+
+def live_observation(db_binder, spec, zone, start, end):
+    """Build one live observation, including native points and optional daily extremes."""
+    data_type = spec['data_type']
+    manager = _live_database_manager(db_binder, spec['data_binding'])
+    if manager is None:
+        return None
+
+    points, unit, group = _native_observation_series(manager, data_type, start, end)
+    return _live_observation_payload(spec, data_type, unit, group, points,
+                                     _live_extremes(manager, data_type, spec.get('extremes'),
+                                                    zone, start, end))
+
+
+def _live_observation_payload(spec, data_type, unit, group, points, extremes):
     return {'data_binding': spec['data_binding'], 'data_type': data_type, 'unit': unit, 'group': group,
             'points': points, 'extreme_types': list(spec.get('extremes') or []), 'extremes': extremes}
+
+
+def _native_observation_series(manager, data_type, start, end):
+    from user.historyaggregate import native_series, standard_unit
+    try:
+        return native_series(manager, data_type, start, end)
+    except (weewx.UnknownType, weewx.UnknownAggregation) as error:
+        log.warning("JSONGenerator: '%s' is not in the database, sending no Live data for it (%s: %s)",
+                    data_type, type(error).__name__, error)
+        unit, group = standard_unit(manager, data_type)
+        return [], unit, group
+
+
+def _live_extreme_value(manager, data_type, name, day_start, day_end):
+    from user.historyaggregate import _statistic_value
+    try:
+        span = TimeSpan(day_start, day_end)
+        return _statistic_value(manager, data_type, name, span, span)[1]
+    except (weewx.UnknownType, weewx.UnknownAggregation):
+        return None
+
+
+def _live_day_extreme(manager, data_type, extreme_types, zone, day, end):
+    day_start = zone.day_start(day)
+    if day_start >= end:
+        return None
+
+    day_end = zone.day_start(day + timedelta(days=1))
+    entry = {'start': day_start, 'end': day_end}
+    for name in ('min', 'max'):
+        entry[name] = None
+        if name in extreme_types:
+            entry[name] = _live_extreme_value(manager, data_type, name, day_start, day_end)
+    return entry
+
+
+def _live_extremes(manager, data_type, extreme_types, zone, start, end):
+    if not extreme_types:
+        return []
+    day = zone.local(start).date()
+    extremes = []
+    while True:
+        entry = _live_day_extreme(manager, data_type, extreme_types, zone, day, end)
+        if entry is None:
+            break
+        extremes.append(entry)
+        day += timedelta(days=1)
+    return extremes
 
 
 def utc_offset_string(offset_seconds):

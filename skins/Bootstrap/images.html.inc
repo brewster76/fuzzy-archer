@@ -6,13 +6,13 @@
     #set $carouselStyle = 'carousel-dark'
     #end if
     <div id="imageCarousel" class="carousel slide p-3 $carouselStyle" data-bs-ride="carousel">
-    #if $StationInfo.Images.get('carouselIndicators','true').lower() == 'true' 
+    #if $StationInfo.Images.get('carouselIndicators','true').lower() == 'true'
     <div class="carousel-indicators">
         #set $imageCount = 0
         #for $image_item_key in $image_items
         #set $itemActive = $imageCount == 0 and 'active' or ''
         #set $image_item = $StationInfo.Images[$image_item_key]
-        <button type="button" data-bs-target="#imageCarousel" data-bs-slide-to="$imageCount" 
+        <button type="button" data-bs-target="#imageCarousel" data-bs-slide-to="$imageCount"
           class="$itemActive" aria-current="true" aria-label="$image_item.get('imageCaptionHeading', '')">
         </button>
         #set $imageCount += 1
@@ -29,15 +29,20 @@
             #set $imageReload = $image_item.get('imageReload', '0')
             #set $linkTarget = $image_item.get('linkTarget', '_self')
             #if $image_item.get('useLightbox', 'true').lower() == 'true'
-            <img src="$image_item.imageUrl" class="d-block w-100" data-bs-toggle="modal"
-              data-bs-target="#imageCarousel-$imageCount-Modal" alt="$image_item.get('imageCaptionHeading', '')"
-              style="cursor: pointer; padding-top: $imagePadding; padding-bottom: $imagePadding;"
-              onload='imageRefresh(this, $imageReload * 1000 * 60);'>
+            <button type="button" class="d-block w-100 border-0 bg-transparent p-0"
+              data-bs-toggle="modal" data-bs-target="#imageCarousel-$imageCount-Modal"
+              aria-label="Open $image_item.get('imageCaptionHeading', '')">
+                <img src="$image_item.imageUrl" class="d-block w-100"
+                  alt=""
+                  data-image-refresh-ms="$imageReload * 1000 * 60"
+                  style="padding-top: $imagePadding; padding-bottom: $imagePadding;">
+            </button>
             #else
-            <a href="$image_item.get('imageLink', $image_item.imageUrl)" target="$linkTarget"><img src="$image_item.imageUrl" class="d-block w-100"
-              alt="$image_item.get('imageCaptionHeading', '')"
-              style="padding-top: $imagePadding; padding-bottom: $imagePadding;"
-              onload='imageRefresh(this, $imageReload * 1000 * 60);'></a>
+            <a href="$image_item.get('imageLink', $image_item.imageUrl)" target="$linkTarget"
+              aria-label="$image_item.get('imageCaptionHeading', '')"><img src="$image_item.imageUrl" class="d-block w-100"
+              alt=""
+              data-image-refresh-ms="$imageReload * 1000 * 60"
+              style="padding-top: $imagePadding; padding-bottom: $imagePadding;"></a>
             #end if
             #if $StationInfo.Images.get('carouselCaptions', 'true').lower() == 'true'
             <div class="carousel-caption d-none d-md-block rounded-3" style="cursor: pointer;">
@@ -83,7 +88,7 @@
                     </div>
                 </div>
                 #else
-                <img src="$image_item.imageUrl" alt="$image_item.get('imageCaptionHeading', '')" class="mw-100">
+                <img src="$image_item.imageUrl" alt="" class="mw-100">
                 #end if
             </div>
             <div class="modal-footer"></div>
@@ -111,6 +116,16 @@ document.getElementById('imageCarousel-$imageCount-Modal').addEventListener('sho
         }, timeout);
     }
   }
+
+  document.querySelectorAll('[data-image-refresh-ms]').forEach(function (img) {
+    var timeout = parseInt(img.dataset.imageRefreshMs, 10) || 0;
+    img.addEventListener('load', function () {
+      imageRefresh(img, timeout);
+    });
+    if (img.complete) {
+      imageRefresh(img, timeout);
+    }
+  });
 
   function fetchVideoAndPlay(video, url) {
     fetch(url)
