@@ -10,7 +10,8 @@
  *   convert(value, fromUnit, toUnit) -> number, decode(text) -> text, text(key) -> string,
  *   formatInterval(startMs, endMs, resolution) -> string, formatDateTime(ms) -> string, axisLabel(valueMs) -> string,
  *   dayStartMs("YYYY-MM-DD") -> ms of the day start in station time (NaN if invalid),
- *   clipRect(rect, coordSys) -> rect | undefined
+ *   clipRect(rect, coordSys) -> rect | undefined,
+ *   fontSize(px, fallbackPx) -> px scaled by the root font size (optional, unscaled without it)
  * }
  */
 (function (root, factory) {
@@ -57,6 +58,12 @@
         }
         let number = Number(value);
         return Number.isFinite(number) ? number : defaultValue;
+    }
+
+    /** Configured font size (px at a 16 px root font size), scaled by env.fontSize if available. */
+    function fontSizeOption(env, value, defaultValue) {
+        let size = numberOption(value, defaultValue);
+        return env && typeof env.fontSize === "function" ? env.fontSize(size, defaultValue) : size;
     }
 
     function asList(value) {
@@ -615,7 +622,7 @@
                 splitNumber: numberOption(options.splitNumber, undefined),
                 nameTextStyle: {fontWeight: "bold"},
                 axisLabel: {
-                    fontSize: numberOption(options.labelFontSize, 11),
+                    fontSize: fontSizeOption(env, options.labelFontSize, 11),
                     formatter: function (value) {
                         // aligned axes ignore minInterval: only its multiples are labelled
                         if (minInterval > 0) {
@@ -874,7 +881,7 @@
         }
         let option = {
             animation: boolOption(chartOptions.animation, true),
-            textStyle: {fontSize: numberOption(chartOptions.fontSize, 10)},
+            textStyle: {fontSize: fontSizeOption(env, chartOptions.fontSize, 10)},
             backgroundColor: BACKGROUND_COLOR,
             color: prepared.map(function (s) { return s.color; }),
             toolbox: {
@@ -910,7 +917,7 @@
                 axisLabel: {
                     hideOverlap: true,
                     formatter: env.axisLabel,
-                    rich: {day: {fontSize: "10px", fontWeight: "bold"}},
+                    rich: {day: {fontSize: fontSizeOption(env, undefined, 10), fontWeight: "bold"}},
                 },
             },
             yAxis: yAxes(prepared, env, chartOptions, axis, aligned),

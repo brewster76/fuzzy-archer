@@ -42,7 +42,7 @@ Default: `outTemp, barometer, windDir, outHumidity, windSpeed, windGust`.
 | `heatMapEnabled` | `true` | `false` hides the heat map |
 | `stuckNeedleEnabled` | `true` | If the latest record has no value, `true` keeps the needle at the most recent valid value. `false` hides the needle. |
 | `animation` | `true` | `false` moves the needle without animation |
-| `labelFontSize` | `8` | Font size of the scale labels (windDir: `12`) |
+| `labelFontSize` | `8` | Font size of the scale labels (windDir: `12`), see [Font sizes](#font-sizes) |
 | `labelColor` | `#777` | Color of the scale labels |
 | `titleFontSize` | `10` | Font size of the title |
 | `titleColor` | `#777` | Color of the title |
@@ -57,6 +57,14 @@ Default: `outTemp, barometer, windDir, outHumidity, windSpeed, windGust`.
 
 Colors are CSS colors: `'#428bca'`, `'#428bca80'` (with alpha), `rgb(66,139,202)` or names like `red`. Quote
 values that start with `#`, otherwise WeeWX reads them as a comment.
+
+### Font sizes
+
+Font sizes of gauges and charts (`labelFontSize`, `titleFontSize`, `detailFontSize`, the chart option `fontSize`)
+are given in px for the default browser font size of 16 px. They are scaled with the root font size of the page,
+like `rem` in CSS: if a visitor sets a larger font size in the browser, the texts of gauges, charts and the wind
+radar grow with the rest of the page. This also applies to the ECharts defaults the skin does not set (legend,
+tooltip, x axis labels). The browser zoom works as before.
 
 ## The colored ring: `lineColor` and `lineColorUntil`
 

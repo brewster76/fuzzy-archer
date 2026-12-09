@@ -24,7 +24,7 @@ function loadGauges() {
         if (gaugeElement === null || gaugeElement === undefined) {
             continue;
         }
-        let gauge = echarts.init(gaugeElement, null, {
+        let gauge = echarts.init(gaugeElement, CHART_THEME, {
             locale: eChartsLocale
         });
         gauge.weewxData = weewxData.gauges[gaugeId];
@@ -81,7 +81,7 @@ function loadGauges() {
                 gaugeOption.series[1].endAngle = -270;
             }
             gaugeOption.series[0].axisLabel.distance = 10;
-            gaugeOption.series[0].axisLabel.fontSize = gauge.weewxData.labelFontSize === undefined ? 12 : gauge.weewxData.labelFontSize;
+            gaugeOption.series[0].axisLabel.fontSize = remPx(gauge.weewxData.labelFontSize, 12);
             gaugeOption.series[0].axisLabel.fontWeight = 'bold';
             gaugeOption.series[0].axisLabel.formatter = function (value) {
                 if (value === 0)
@@ -216,7 +216,7 @@ function loadWindRadar() {
     }
 
     if (windRadarChart === undefined) {
-        windRadarChart = echarts.init(element, null, {locale: eChartsLocale});
+        windRadarChart = echarts.init(element, CHART_THEME, {locale: eChartsLocale});
         windRadarTooltip = document.createElement("div");
         windRadarTooltip.className = "windRadarTooltip";
         windRadarTooltip.setAttribute("role", "tooltip");
@@ -448,7 +448,7 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
             },
             axisLabel: {
                 fontWeight: 'normal',
-                fontSize: weewxData.labelFontSize === undefined ? 8 : weewxData.labelFontSize,
+                fontSize: remPx(weewxData.labelFontSize, 8),
                 color: weewxData.labelColor === undefined ? '#777' : weewxData.labelColor,
                 formatter: function (value, index) {
                     return round(value, 1);
@@ -456,13 +456,13 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
             },
             title: {
                 fontWeight: 'normal',
-                fontSize: weewxData.titleFontSize === undefined ? 10 : weewxData.titleFontSize,
+                fontSize: remPx(weewxData.titleFontSize, 10),
                 color: weewxData.titleColor === undefined ? '#777' : weewxData.titleColor,
                 offsetCenter: ['0', '28%']
             },
             detail: {
                 fontWeight: 'bold',
-                fontSize: weewxData.detailFontSize === undefined ? 12 : weewxData.detailFontSize,
+                fontSize: remPx(weewxData.detailFontSize, 12),
                 color: weewxData.detailColor === undefined ? '#777' : weewxData.detailColor,
                 formatter: function (value) {
                     if (isNaN(value)) {

@@ -75,6 +75,8 @@ New in the next version (unreleased):
 - Requires WeeWX 5.5 or newer.
 - jQuery is no longer bundled (it was only used for one resize handler). Bootstrap 5.3.9, Bootstrap Icons 1.13.2 and
   MQTT.js 5.17.0 are bundled; the licenses of all bundled libraries are installed and published in `license/`.
+- Font sizes of gauges, charts and the wind radar follow the browser font size (configured px are scaled like rem),
+  see [Font sizes](docs/configuration/gauges.md#font-sizes).
 - File formats and behaviour are specified in [docs/historic-data-contract.md](docs/historic-data-contract.md).
 
 ![Example_Rif](https://kainzbauer.net/example_rif.png)

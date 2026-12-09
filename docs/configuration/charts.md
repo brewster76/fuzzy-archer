@@ -130,7 +130,7 @@ Options directly below the chart section:
 | `showEmpty` | `false` | Keep the chart visible when it has no data in the selected period |
 | `showEmptyStartDate` | | `YYYY-MM-DD`: `showEmpty` only for periods that end after this day (e.g. the day a sensor was installed) |
 | `animation` | `true` | `false` disables the animation |
-| `fontSize` | `10` | Base font size of the chart |
+| `fontSize` | `10` | Base font size of the chart (see [Font sizes](gauges.md#font-sizes)) |
 | `[[[<view>]]]` `show` | `true` | `show = false` hides the whole chart in that view |
 
 The chart-level view section must come **after** the chart's own options and after its series. Otherwise
@@ -168,7 +168,7 @@ ConfigObj assigns the following options to the view section.
 | `yAxisIndex` | `1`, `2`, ...: put the series on an additional y axis |
 | `yAxisMin` | Lower end of the y axis |
 | `interval`, `minInterval`, `maxInterval`, `splitNumber` | Y axis ticks (ECharts options). `minInterval = 1` gives integer labels. |
-| `labelFontSize` | Font size of the y axis labels (default 11) |
+| `labelFontSize` | Font size of the y axis labels (default 11, see [Font sizes](gauges.md#font-sizes)) |
 | `showTooltipValueNone` | Show empty buckets as "-" in the tooltip. Default `true` for bars. |
 | `symbol`, `symbolSize` | Point symbol (`circle`, `rect`, `path://…`) and size (a number or a JavaScript function) |
 

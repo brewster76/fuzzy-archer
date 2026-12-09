@@ -106,6 +106,7 @@ const PeriodCharts = (function () {
                 return d.isValid ? d.startOf("day").toMillis() : NaN;
             },
             axisLabel: axisLabel(view),
+            fontSize: function (px, fallback) { return remPx(px, fallback); },
             clipRect: function (rect, coordSys) { return echarts.graphic.clipRectByRect(rect, coordSys); },
         };
     }
@@ -128,7 +129,7 @@ const PeriodCharts = (function () {
         if (element === null) {
             return null;
         }
-        let chart = echarts.init(element, null, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
+        let chart = echarts.init(element, CHART_THEME, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
         entry = {chart: chart, element: element, data: null, view: null, visible: false, hover: null, hovered: false,
             labelValues: [], linkHover: null};
         instances[chartId] = entry;

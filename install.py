@@ -78,6 +78,7 @@ class BootstrapInstaller(setup.ExtensionInstaller):
             'skins/Bootstrap/js/echarts_i18n/langNL.js',
             'skins/Bootstrap/js/echarts_i18n/langTH.js',
             'skins/Bootstrap/js/echarts_i18n/langZH.js',
+            'skins/Bootstrap/js/fontscale.js',
             'skins/Bootstrap/js/gauges.js',
             'skins/Bootstrap/js/livecharts.js',
             'skins/Bootstrap/js/livecore.js',

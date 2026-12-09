@@ -119,7 +119,7 @@ const LiveCharts = (function () {
                 element.id = "live_" + chartId + "Chart";
                 element.className = "chart liveChart";
                 element.setAttribute("data-chart-id", chartId);
-                let chart = echarts.init(element, null, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
+                let chart = echarts.init(element, CHART_THEME, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
                 let stamp = timestampDiv();
                 element.appendChild(stamp.outer);
                 entry = {chart: chart, element: element, timestamp: stamp.inner, hover: null, hovered: false, rendered: false};
