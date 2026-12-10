@@ -67,7 +67,7 @@ New in the next version (unreleased):
 - Regenerate completed periods after correcting archive data or changing `[Charts]`
   (including `gap_threshold`; completed periods are not automatically recalculated):
   `python -m user.historyregen --period all` (run with WeeWX's Python, the WeeWX `bin` directory
-  on `PYTHONPATH`; see `python -m user.historyregen --help`).
+  on `PYTHONPATH`, as the WeeWX user, e.g. `sudo -u weewx`; see `python -m user.historyregen --help`).
 - Removed: `day.html`, `week.html`, `month.html`, `year.html`, the `ImageGenerator` / `LargeImageGenerator`
   configuration and the bundled fonts. Old generated pages and PNG files in the report directory can be deleted.
 - Day/night chart backgrounds no longer require skyfield: without it (or if skyfield fails) the sun position is

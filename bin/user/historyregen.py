@@ -118,7 +118,7 @@ def _process_tasks(worker, tasks, result):
         try:
             entry = worker.process(period, start_date, span, int(worker.clock()))
         except Exception as e:
-            log.exception("Regeneration of %s %s failed (%d/%d)", period, pid, index, total)
+            hw.log_failure(log, "Regeneration of %s %s failed (%d/%d)", period, pid, index, total)
             result['failed'].append((period, pid, str(e)))
             continue
         worker.manifest.set(period, pid, entry)

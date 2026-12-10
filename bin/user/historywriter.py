@@ -15,6 +15,7 @@ import json
 import logging
 import os
 import socket
+import sys
 import tempfile
 import time
 
@@ -118,6 +119,39 @@ def atomic_write(path, data, tmp_dir=None):
         _unlink_quietly(tmp)
         raise
     _fsync_dir(directory)
+
+
+def _user_name():
+    try:
+        import pwd
+        return pwd.getpwuid(os.geteuid()).pw_name
+    except (ImportError, AttributeError, KeyError):
+        return os.environ.get('USER') or os.environ.get('USERNAME') or '?'
+
+
+def permission_hint(error):
+    """One-line explanation of a PermissionError while writing period data or state files."""
+    path = error.filename2 or error.filename
+    if not path:
+        directory = '?'
+    elif error.filename2 or not os.path.isdir(path):
+        directory = os.path.dirname(os.path.abspath(path))
+    else:
+        directory = path
+    user = _user_name()
+    return ("permission denied in %s for user '%s'. It was probably created by another user, e.g. by "
+            "running 'sudo weectl report run'. Give the WeeWX user ownership (sudo chown -R %s: %s) and "
+            "run manual commands as that user (sudo -u %s ...)" % (directory, user, user, directory, user))
+
+
+def log_failure(logger, message, *args):
+    """Like logger.exception() for the exception being handled, but a PermissionError (a setup problem,
+    not a bug) is logged as a single line with a hint instead of a traceback."""
+    error = sys.exc_info()[1]
+    if isinstance(error, PermissionError):
+        logger.error(message + ": %s", *(args + (permission_hint(error),)))
+    else:
+        logger.exception(message, *args)
 
 
 def write_json(path, obj, compress=False, tmp_dir=None):

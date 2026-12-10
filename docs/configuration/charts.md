@@ -89,9 +89,10 @@ configuration of a series (resolution, aggregation, `gap_threshold`), regenerate
 python -m user.historyregen --period all
 ```
 
-Run it with WeeWX's Python and the WeeWX `bin` directory on `PYTHONPATH`. Useful options: `--from`/`--to`
-(`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), `--series rain`, `--report <name>`, `--config <weewx.conf>` and
-`--dry-run`.
+Run it with WeeWX's Python and the WeeWX `bin` directory on `PYTHONPATH`, as the user WeeWX runs as (e.g.
+`sudo -u weewx ...` on a Debian package install). Files created as root cannot be replaced by WeeWX later.
+Useful options: `--from`/`--to` (`YYYY`, `YYYY-MM` or `YYYY-MM-DD`), `--series rain`, `--report <name>`,
+`--config <weewx.conf>` and `--dry-run`. The same applies to `weectl report run`.
 
 ### `[[refresh]]`
 
@@ -370,5 +371,6 @@ ranges, set such unit-dependent options in the report section.
 | A series is missing | No data for it. Check `obs_type` and `data_binding`. |
 | Bar series skipped, warning in the log | A bar with an aggregated resolution needs `aggregateType` |
 | Old periods show old settings | Completed periods are not recalculated. Run `historyregen`. |
+| `permission denied in .../historic_data/...` or `.../fuzzy_archer/...` in the log | The directory was created by another user, usually by `sudo weectl report run` or `historyregen` run as root. Give the WeeWX user ownership (`sudo chown -R weewx: <directory>`) and run manual commands with `sudo -u weewx`. |
 | Options of a chart are ignored | The chart-level view section (`[[[[[live]]]]]`) came before the options. Move it to the end. |
 | Live values do not update | See [MQTT](mqtt.md) |

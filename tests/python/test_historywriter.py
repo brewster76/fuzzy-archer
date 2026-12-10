@@ -95,6 +95,39 @@ def test_atomic_write_falls_back_on_cross_device(tmp_path, monkeypatch, caplog):
     assert 'different file systems' in caplog.text
 
 
+def test_permission_error_is_logged_as_one_line_with_hint(tmp_path, monkeypatch, caplog):
+    import errno
+    import logging
+    staging = str(tmp_path / 'state' / 'tmp')
+    published = tmp_path / 'html' / 'current'
+
+    def replace(src, dst):
+        raise PermissionError(errno.EACCES, 'Permission denied', src, None, dst)
+
+    monkeypatch.setattr(hw.os, 'replace', replace)
+    logger = logging.getLogger('test.permission')
+    try:
+        hw.write_json(str(published / 'day.json.gz'), {'x': 1}, tmp_dir=staging)
+    except Exception:
+        hw.log_failure(logger, "failed to generate %s", 'day')
+    assert os.listdir(staging) == []  # temp file removed
+    record, = caplog.records
+    assert record.levelname == 'ERROR' and record.exc_info is None
+    message = record.getMessage()
+    assert message.startswith('failed to generate day: permission denied in %s' % published)
+    assert 'sudo weectl report run' in message and 'chown -R' in message
+
+
+def test_other_failures_keep_the_traceback(caplog):
+    import logging
+    try:
+        raise ValueError('boom')
+    except ValueError:
+        hw.log_failure(logging.getLogger('test.permission'), "failed %s", 'x')
+    record, = caplog.records
+    assert record.getMessage() == 'failed x' and record.exc_info is not None
+
+
 def test_publish_period_states(tmp_path):
     root = str(tmp_path)
     required = ['wx_binding/outTemp', 'wx_binding/UV']

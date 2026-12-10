@@ -101,7 +101,7 @@ def _generate_current_period(period, root, config, zone, week_start, now, db_man
                                  now, config, zone, week_start, db_managers, default_binding, sun_events,
                                  archive_interval, build, written, tmp_dir)
     except Exception:
-        log.exception("PeriodDataGenerator: failed to generate current %s %s", period, pid)
+        hw.log_failure(log, "PeriodDataGenerator: failed to generate current %s %s", period, pid)
         _retain_failed_current(period, pid, old, force, new_current)
         return
     entry['period_id'] = pid
@@ -139,7 +139,7 @@ def _generate_rolling_period(period, root, config, zone, week_start, now, db_man
                                  config, zone, week_start, db_managers, default_binding, sun_events,
                                  archive_interval, build, written, tmp_dir)
     except Exception:
-        log.exception("PeriodDataGenerator: failed to generate rolling %s", period)
+        hw.log_failure(log, "PeriodDataGenerator: failed to generate rolling %s", period)
         _retain_failed_rolling(period, old, force, new_rolling)
         return
     new_rolling[period] = entry
@@ -279,7 +279,7 @@ try:
                 })
                 historybackfill.spawn(state_directory)
             except Exception:
-                log.exception("PeriodDataGenerator: could not start backfill worker")
+                hw.log_failure(log, "PeriodDataGenerator: could not start backfill worker")
 
 except ImportError:  # pragma: no cover - only without WeeWX (pure unit tests)
     PeriodDataGenerator = None

@@ -192,8 +192,8 @@ class Backfill(object):
             self.retry.clear(period, pid)
         except Exception as e:
             tries = self.retry.failure(period, pid, now, e)
-            log.exception("Backfill of %s %s failed (try %d of %d)",
-                          period, pid, tries, self.config.max_retries)
+            hw.log_failure(log, "Backfill of %s %s failed (try %d of %d)",
+                           period, pid, tries, self.config.max_retries)
             if tries >= self.config.max_retries:
                 entry = {'s': 'error', 'tries': tries}
             else:
@@ -404,7 +404,7 @@ def main(argv=None):
         finally:
             lock.release()
     except Exception:
-        log.exception("Backfill worker failed")
+        hw.log_failure(log, "Backfill worker failed")
         return 1
     finally:
         environment.close()
