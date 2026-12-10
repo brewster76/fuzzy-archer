@@ -146,8 +146,8 @@ class MyXSearch(SearchList):
         except (weewx.UnknownType, weewx.UnknownAggregation) as e:
             if table_key not in self.unsupported_tables:
                 self.unsupported_tables.add(table_key)
-                log.warning("%s: [HistoryReport][[%s]] skipped: obs_type '%s' is not in the database (%s)"
-                            % (os.path.basename(__file__), table_key, obs_type, e))
+                log.debug("%s: [HistoryReport][[%s]] skipped: obs_type '%s' is not in the database (%s)"
+                          % (os.path.basename(__file__), table_key, obs_type, e))
             return False
 
     def _table_stats(self, table_options, binding, all_stats, db_lookup):

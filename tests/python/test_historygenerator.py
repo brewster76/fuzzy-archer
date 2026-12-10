@@ -1,4 +1,5 @@
 """historygenerator against a real WeeWX database without lightning columns (set WEEWX_SRC)."""
+import logging
 import os
 import types
 
@@ -57,6 +58,7 @@ def test_only_history_items_are_built(tmp_path, db):
 
 
 def test_table_with_unknown_obs_type_is_skipped(tmp_path, db, caplog):
+    caplog.set_level(logging.DEBUG)
     search = make_search(tmp_path, ['min_temp', 'lightning_strike_count'])
     built = tables(search, db)
     assert set(built) == {'min_temp'}

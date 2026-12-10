@@ -271,8 +271,8 @@ def _skip_unsupported(kind, key, error):
     the entry is omitted instead of failing the whole period (contract 3.1)."""
     if key not in _unsupported_warned:
         _unsupported_warned.add(key)
-        log.warning("Period %s '%s' skipped: not supported by the database (%s: %s)",
-                    kind, key, type(error).__name__, error)
+        log.debug("Period %s '%s' skipped: not supported by the database (%s: %s)",
+                  kind, key, type(error).__name__, error)
 
 
 def _build_series(series_plan, db_managers, start, end, generated, coverage, running, zone):

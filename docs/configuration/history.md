@@ -38,8 +38,8 @@ These tables are predefined in the skin and only need to be listed:
 | `ice_days` | Days with a maximum ≤ 0 °C |
 | `NOAA` | Links to the monthly and yearly NOAA reports |
 
-A table whose observation is not in the database (e.g. no lightning sensor) is skipped with a warning in the
-log.
+A table whose observation is not in the database (e.g. no lightning sensor) is skipped silently; with `debug = 1`
+the log shows which tables were skipped.
 
 ## Global options
 

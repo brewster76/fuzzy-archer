@@ -395,8 +395,8 @@ def _native_observation_series(manager, data_type, start, end):
     try:
         return native_series(manager, data_type, start, end)
     except (weewx.UnknownType, weewx.UnknownAggregation) as error:
-        log.warning("JSONGenerator: '%s' is not in the database, sending no Live data for it (%s: %s)",
-                    data_type, type(error).__name__, error)
+        log.debug("JSONGenerator: '%s' is not in the database, sending no Live data for it (%s: %s)",
+                  data_type, type(error).__name__, error)
         unit, group = standard_unit(manager, data_type)
         return [], unit, group
 
