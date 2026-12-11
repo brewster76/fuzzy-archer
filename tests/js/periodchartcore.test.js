@@ -134,6 +134,29 @@ test("markers use server statistics; sums get a legend total instead of mark poi
     assert.strictEqual(cc.statSuffix(rain, env), " (Σ 25.4 mm)");
 });
 
+test("mark point labels at the axis ends align inwards; the avg label avoids a nearby max label", () => {
+    const axis = {startMs: 1000000, endMs: 4600000};
+    function tempWith(max, avg) {
+        const f = file();
+        f.observations["wx/outTemp"].stats = {min: [32, 1600], max: max, avg: avg};
+        return cc.prepareSeries(chartConfig.temp, f, "day", env)[0];
+    }
+    let m = cc.markers(tempWith([50, 2200], 41), env, axis);
+    assert.strictEqual(m.markPoint.data[0].label.align, undefined);
+    assert.strictEqual(m.markLine.data[0].label.position, "insideEndTop");
+    // max at the right end, far above the average: no conflict
+    m = cc.markers(tempWith([50, 4500], 41), env, axis);
+    assert.strictEqual(m.markPoint.data[0].label.align, "right");
+    assert.strictEqual(m.markLine.data[0].label.position, "insideEndTop");
+    // max at the right end, close to the average: the avg label moves to the left end
+    m = cc.markers(tempWith([50, 4500], 49.5), env, axis);
+    assert.strictEqual(m.markLine.data[0].label.position, "insideStartTop");
+    // max at the left end never conflicts with the avg label at the right end
+    m = cc.markers(tempWith([50, 1100], 49.5), env, axis);
+    assert.strictEqual(m.markPoint.data[0].label.align, "left");
+    assert.strictEqual(m.markLine.data[0].label.position, "insideEndTop");
+});
+
 test("min/max mark points are hoverable and show time, series and value", () => {
     const tipEnv = Object.assign({}, env, {formatDateTime: (ms) => "T" + ms});
     const config = {series: {outTemp: Object.assign({}, chartConfig.temp.series.outTemp, {
@@ -184,8 +207,8 @@ test("showEmpty applies only to periods ending after showEmptyStartDate", () => 
 
 test("per-view plot_type overrides the series plotType", () => {
     const series = Object.assign({}, chartConfig.temp.series.outTemp, {views: {
-        day: Object.assign(view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C"),
-            {plot_type: "bar"})}});
+            day: Object.assign(view("wx/outTemp/none/native", "wx/outTemp", null, "native", "group_temperature", "degree_C"),
+                {plot_type: "bar"})}});
     const [asBar] = cc.prepareSeries({series: {outTemp: series}}, file(), "day", env);
     assert.strictEqual(asBar.plotType, "bar");
     const drawn = cc.buildOption({view: "day", data: file(), chartConfig: {series: {outTemp: series}}, env: env})
@@ -194,7 +217,7 @@ test("per-view plot_type overrides the series plotType", () => {
     const [rain] = cc.prepareSeries(chartConfig.rain, file(), "day", env);
     assert.strictEqual(rain.plotType, "bar");
     const lineRain = {series: {rain: Object.assign({}, chartConfig.rain.series.rain, {views: {
-        day: Object.assign({}, chartConfig.rain.series.rain.views.day, {plot_type: "line"})}})}};
+                    day: Object.assign({}, chartConfig.rain.series.rain.views.day, {plot_type: "line"})}})}};
     assert.strictEqual(cc.prepareSeries(lineRain, file(), "day", env)[0].plotType, "line");
 });
 
@@ -297,7 +320,7 @@ test("minInterval: only its multiples are labelled, the axis reaches at least mi
         const data = file({
             observations: {"wx/UV": {unit: "uv_index", group: "group_uv", count: values.length, stats: {}}},
             series: {"wx/UV/avg/PT1H": {unit: "uv_index", group: "group_uv",
-                points: values.map((v, i) => [i * 3600, (i + 1) * 3600, v])}},
+                    points: values.map((v, i) => [i * 3600, (i + 1) * 3600, v])}},
         });
         const config = {series: {UV: {label: "UV", plotType: "bar", decimals: "0", yAxisMin: "0", minInterval: "1",
                     views: {day: view("wx/UV/avg/PT1H", "wx/UV", "avg", "PT1H", "group_uv", "uv_index")}}}};
@@ -388,7 +411,7 @@ test("hasData ignores null values and counts zero as data", () => {
 
 const emptySeriesConfig = (extra, chartExtra) => Object.assign({series: {
         temp: {label: "Temp", views: {day: view("wx/t/none/native", "wx/t", null, "native", "group_temperature", "degree_C"),
-            live: view("wx/t/none/native", "wx/t", null, "native", "group_temperature", "degree_C")}},
+                live: view("wx/t/none/native", "wx/t", null, "native", "group_temperature", "degree_C")}},
         rain: Object.assign({label: "Rain", plotType: "bar", yAxisIndex: "1",
             views: {day: view("wx/r/sum/PT1H", "wx/r", "sum", "PT1H", "group_rain", "mm"),
                 live: view("wx/r/sum/PT1H", "wx/r", "sum", "PT1H", "group_rain", "mm")}}, extra || {}),

@@ -30,6 +30,12 @@
     const PROVISIONAL_OPACITY = 0.45;
     const BAR_SEAM_OPACITY = 0.8;
     const X_MIN_INTERVAL = {day: 3 * 3600000, week: 86400000};
+    // mark point labels within this fraction of either end of the time axis are aligned inwards
+    const MARKER_EDGE_FRACTION = 0.1;
+    // max label closer to the avg line than this fraction of the series' value range counts as overlapping
+    const AVG_LABEL_CLEARANCE = 0.1;
+    // Live charts: bottom margin (px) keeping the x axis labels clear of the update timestamp
+    const LIVE_GRID_BOTTOM = 30;
     const AGGREGATE_LABELS = {
         min: "min",
         avg: "avg",
@@ -462,7 +468,7 @@
         if (Array.isArray(series.extremes)) {
             for (let extreme of series.extremes) {
                 if (show[extreme.name] && Number.isFinite(extreme.value)
-                        && (!axis || (extreme.ms > axis.startMs && extreme.ms <= axis.endMs))) {
+                    && (!axis || (extreme.ms > axis.startMs && extreme.ms <= axis.endMs))) {
                     result.push({name: extreme.name, value: extreme.value, ms: extreme.ms, x: extreme.ms,
                         id: extreme.name + "@" + extreme.ms});
                 }
@@ -497,12 +503,28 @@
         let format = function (value) { return env.format(value, series.decimals); };
         let comparable = comparableExtremes(series);
         let points = [];
+        let maxEdge = null;   // "start" | "end" when the max label sits at that end of the time axis
+        let maxValue = null;
         for (let stat of markerStats(series, axis)) {
             let tip = extremeTooltip(series, stat.name, env, stat);
+            let label = {show: true, position: stat.name === "max" ? "top" : "bottom", formatter: format(stat.value)};
+            if (axis && axis.endMs > axis.startMs) {
+                // labels near either end of the time axis extend inwards instead of being clipped
+                let fraction = (stat.x - axis.startMs) / (axis.endMs - axis.startMs);
+                if (fraction > 1 - MARKER_EDGE_FRACTION) {
+                    label.align = "right";
+                } else if (fraction < MARKER_EDGE_FRACTION) {
+                    label.align = "left";
+                }
+                if (stat.name === "max" && label.align) {
+                    maxEdge = label.align === "right" ? "end" : "start";
+                    maxValue = stat.value;
+                }
+            }
             points.push({
                 coord: [stat.x, stat.value],
                 name: stat.id,
-                label: {show: true, position: stat.name === "max" ? "top" : "bottom", formatter: format(stat.value)},
+                label: label,
                 tooltip: {formatter: function () { return tip; }},
             });
         }
@@ -513,10 +535,20 @@
         let avg = series.stats.avg;
         if (boolOption(series.options.showAvgMarkLine, false) && comparable && avg) {
             let label = format(avg.value) + env.unitString(format(avg.value), series.unitLabel);
+            // the label sits above the line at its right end; it moves to the left end when the
+            // max label (also above, aligned inwards) is at the right end and close to the line
+            let position = "insideEndTop";
+            if (maxEdge === "end") {
+                let values = series.points.map(function (p) { return p.value; }).filter(Number.isFinite);
+                let range = values.length > 0 ? Math.max.apply(null, values) - Math.min.apply(null, values) : 0;
+                if (maxValue - avg.value <= range * AVG_LABEL_CLEARANCE) {
+                    position = "insideStartTop";
+                }
+            }
             result.markLine = {
                 silent: true,
                 symbol: "none",
-                data: [{yAxis: avg.value, name: "avg", label: {formatter: label}}],
+                data: [{yAxis: avg.value, name: "avg", label: {formatter: label, position: position}}],
             };
         }
         return result;
@@ -898,6 +930,15 @@
                 top: 10,
                 data: legend,
                 formatter: function (name) { return name + (suffixes[name] || ""); },
+            },
+            // small margins; the plot area shrinks just enough to fit the axis labels and names
+            grid: {
+                left: 10,
+                right: 10,
+                top: 40,
+                bottom: ctx.view === "live" ? LIVE_GRID_BOTTOM : 10,   // Live: room for the update timestamp
+                outerBoundsMode: "same",
+                outerBoundsContain: "all",
             },
             tooltip: {
                 trigger: "axis",
