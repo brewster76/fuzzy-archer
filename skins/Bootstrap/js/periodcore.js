@@ -311,6 +311,60 @@
         });
     }
 
+    /** Pattern of the locale's numeric date (e.g. "%m/%d/%Y" for en-US), null if not expressible. */
+    function localeDatePattern(locale) {
+        let parts = new Intl.DateTimeFormat(locale, {day: "2-digit", month: "2-digit", year: "numeric",
+            calendar: "gregory", numberingSystem: "latn", timeZone: "UTC"}).formatToParts(new Date(Date.UTC(2033, 10, 22, 12)));
+        let tokens = {day: "%d", month: "%m", year: "%Y"};
+        let pattern = "";
+        for (let part of parts) {
+            if (part.type === "literal") {
+                pattern += part.value.replace(/%/g, "%%");
+            } else if (tokens[part.type]) {
+                pattern += tokens[part.type];
+            } else {
+                return null;
+            }
+        }
+        return pattern;
+    }
+
+    /** Replace %x (and %D) by the date pattern; other tokens stay (like historyconfig.resolve_title_format). */
+    function resolveTitleFormat(fmt, pattern) {
+        return String(fmt).replace(/%./g, function (token) {
+            return token === "%x" || token === "%D" ? pattern : token;
+        });
+    }
+
+    /**
+     * period_titles localized to the report locale (jsLocale): month/day names and the %x date pattern come from
+     * Intl/Luxon instead of the WeeWX process locale. Without a usable locale the server values are kept.
+     */
+    function localizeTitles(titles, locale) {
+        if (!locale) {
+            return titles;
+        }
+        try {
+            let result = Object.assign({}, titles || {});
+            result.month_names = luxon.Info.months("long", {locale: locale});
+            result.month_abbr = luxon.Info.months("short", {locale: locale});
+            result.day_names = luxon.Info.weekdays("long", {locale: locale});   // Monday first, like the server
+            result.day_abbr = luxon.Info.weekdays("short", {locale: locale});
+            let pattern = localeDatePattern(locale);
+            let formats = titles && titles.formats ? titles.formats : null;
+            if (pattern !== null && formats !== null) {
+                for (let view of PERIOD_VIEWS) {
+                    if (formats[view]) {
+                        result[view] = resolveTitleFormat(formats[view], pattern);
+                    }
+                }
+            }
+            return result;
+        } catch (err) {
+            return titles;
+        }
+    }
+
     const DEFAULT_TITLES = {day: "%d.%m.%Y", week: "%d.%m.%Y", month: "%B %Y", year: "%Y"};
 
     function titleFormat(titles, view) {
@@ -415,6 +469,8 @@
         parseHash: parseHash,
         formatHash: formatHash,
         formatDate: formatDate,
+        localeDatePattern: localeDatePattern,
+        localizeTitles: localizeTitles,
         calendarTitle: calendarTitle,
         rollingTitle: rollingTitle,
         rollingWindow: rollingWindow,

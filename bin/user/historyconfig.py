@@ -500,11 +500,15 @@ def period_titles(time_formats, strftime=None):
     time_formats = time_formats or {}
     pattern = locale_date_pattern(lambda fmt: strftime(fmt, datetime.date(*_REFERENCE_DATE)))
     titles = {}
+    formats = {}
     for view in PERIODS:
         fmt = time_formats.get('period_title_' + view) or DEFAULT_TITLE_FORMATS[view]
         if isinstance(fmt, (list, tuple)):
             fmt = ', '.join(fmt)  # configobj splits unquoted values containing commas
+        formats[view] = str(fmt)
         titles[view] = resolve_title_format(str(fmt), pattern)
+    # unresolved formats: the frontend resolves %x with the report locale (jsLocale) when available
+    titles['formats'] = formats
     months = [datetime.date(2001, m, 1) for m in range(1, 13)]
     days = [datetime.date(2001, 1, 1) + datetime.timedelta(days=d) for d in range(7)]
     titles['month_names'] = [strftime('%B', d) for d in months]

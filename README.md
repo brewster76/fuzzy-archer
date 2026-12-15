@@ -38,6 +38,8 @@ Available in multiple languages. Help wanted! We need native speakers to check o
 - dutch
 - thai
 
+Feature overview with screenshots: see [docs/feature-overview.md](docs/feature-overview.md).
+
 Configuration: see the [configuration documentation](docs/configuration/README.md).
 
 There are a couple of breaking changes with this version. It is recommended to start over with a new install and then customize your configs step by step.
@@ -72,6 +74,10 @@ New in the next version (unreleased):
   configuration and the bundled fonts. Old generated pages and PNG files in the report directory can be deleted.
 - Day/night chart backgrounds no longer require skyfield: without it (or if skyfield fails) the sun position is
   approximated in pure Python (event times within about 20 s). skyfield is still used when installed.
+- Reports use their `locale` (from the language file or the report section) for dates and numbers, also when
+  `lang` is no valid system locale. Before, e.g. an English report on a German system showed `Montag` and
+  decimal commas. The `locale` must be installed (`locale -a`). The language files no longer inherit the German
+  stats time formats (`… um …`) when `lang = de` is set in `[[Defaults]]`.
 - Requires WeeWX 5.5 or newer.
 - jQuery is no longer bundled (it was only used for one resize handler). Bootstrap 5.3.9, Bootstrap Icons 1.13.2 and
   MQTT.js 5.17.0 are bundled; the licenses of all bundled libraries are installed and published in `license/`.

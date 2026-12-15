@@ -219,6 +219,8 @@ try:
         """Writes current and rolling period files of [Charts]."""
 
         def run(self):
+            from user.reportlocale import apply_report_locale
+            apply_report_locale(self.skin_dict)
             warn_legacy_sections(self.skin_dict, self.skin_dict.get('REPORT_NAME'))
             section = self.skin_dict.get('Charts')
             if not section:

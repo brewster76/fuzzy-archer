@@ -38,6 +38,7 @@ except ImportError:
 from weeutil.weeutil import to_bool
 from weeutil.weeutil import TimeSpan
 from datetime import datetime, timedelta
+from user.reportlocale import apply_report_locale
 
 try:
     from tzlocal import get_localzone_name
@@ -145,6 +146,7 @@ class JSONGenerator(weewx.reportengine.ReportGenerator):
     """Class for managing the JSON generator."""
 
     def run(self):
+        apply_report_locale(self.skin_dict)
         enabled = False
         try:
             enabled = self.skin_dict['JSONGenerator']['enabled'].lower() == 'true'

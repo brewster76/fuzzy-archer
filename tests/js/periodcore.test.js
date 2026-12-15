@@ -141,6 +141,32 @@ test("formatDate tokens and titles", () => {
     assert.equal(core.calendarTitle("day", "20261118", BERLIN, null), "18.11.2026");
 });
 
+test("localizeTitles uses the report locale instead of the server names", () => {
+    const server = Object.assign({}, TITLES, {day: "%d.%m.%Y", week: "%a %d.%m.%Y",
+        formats: {day: "%x", week: "%a %x", month: "%B %Y", year: "%Y"}});
+    const en = core.localizeTitles(server, "en-US");
+    assert.equal(en.day, "%m/%d/%Y");
+    assert.equal(en.week, "%a %m/%d/%Y");
+    assert.equal(en.month_names[6], "July");
+    assert.equal(en.month_abbr[2], "Mar");
+    assert.equal(en.day_abbr[0], "Mon");
+    assert.equal(en.day_names[6], "Sunday");
+    assert.equal(core.calendarTitle("month", "202107", BERLIN, en), "July 2021");
+    assert.equal(core.calendarTitle("day", "20210714", BERLIN, en), "07/14/2021");
+    assert.equal(core.localizeTitles(server, "en-GB").day, "%d/%m/%Y");
+    assert.equal(core.localizeTitles(server, "ko-KR").day, "%Y. %m. %d.");
+    assert.equal(server.month_names[6], "Juli");   // input not modified
+    // no or invalid locale: server values unchanged
+    assert.equal(core.localizeTitles(server, undefined), server);
+    assert.equal(core.localizeTitles(server, "C"), server);
+    // without formats (older weewxData.json) only the names are replaced
+    const old = core.localizeTitles(TITLES, "en-US");
+    assert.equal(old.day, "%d.%m.%Y");
+    assert.equal(old.month_names[0], "January");
+    assert.equal(core.localizeTitles(null, "en-US").month_abbr.length, 12);
+    assert.equal(core.localeDatePattern("de-DE"), "%d.%m.%Y");
+});
+
 test("rolling windows are exactly N x 86400 s", () => {
     const now = ms("2026-03-30T10:07");  // after DST change
     for (const [view, days] of Object.entries({week: 8, month: 32, year: 367})) {

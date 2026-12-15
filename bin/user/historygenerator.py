@@ -46,6 +46,7 @@ except ImportError:
     from weeutil.config import accumulateLeaves
 from weewx.cheetahgenerator import SearchList
 from weewx.tags import TimespanBinder
+from user.reportlocale import apply_report_locale
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ DEFAULT_HISTORY_ITEMS = ['min_temp', 'avg_temp', 'max_temp', 'rain', 'rain_days'
 class MyXSearch(SearchList):
     def __init__(self, generator):
         SearchList.__init__(self, generator)
+        apply_report_locale(generator.skin_dict)
 
         self.table_dict = generator.skin_dict['HistoryReport']
         self.color_dict = generator.skin_dict['HistoryColors']

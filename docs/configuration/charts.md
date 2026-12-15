@@ -57,7 +57,7 @@ solar, lightning or air quality sensors.
 |---|---|---|
 | `chart_items` | see above | Charts and their order |
 | `generate` | `true` | `false`: this report generates no data files and only displays those at `data_url`, e.g. those of another report (see [Fundamentals](fundamentals.md#multiple-languages)) |
-| `generate_history` | `false` | `false`: only the current day and the rolling week/month/year. `true`: also all completed calendar periods, so you can browse the whole archive. |
+| `generate_history` | `false` | `false`: only the current day and the rolling week/month/year. `true`: also all completed calendar periods, so you can browse the whole archive. A report with `generate = false` needs `true` as well to show the period picker. |
 | `data_url` | `historic_data` | Directory of the data files, relative to the report's pages |
 | `show_daynight` | `true` | Day/night background in the Live, Day and Week views |
 | `transition_angle` | `8` | Sun angle below the horizon (degrees) used for the twilight shading |

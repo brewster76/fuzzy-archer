@@ -57,6 +57,7 @@ class BootstrapInstaller(setup.ExtensionInstaller):
              'bin/user/historyregen.py',
              'bin/user/historywriter.py',
              'bin/user/jsonengine.py',
+             'bin/user/reportlocale.py',
              'bin/user/sunevents.py']),
            ('skins/Bootstrap/css',
             ['skins/Bootstrap/css/bootstrap.min.css',

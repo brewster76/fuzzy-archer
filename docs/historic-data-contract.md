@@ -570,10 +570,13 @@ Added by `jsonengine.py` (on any configuration error the keys are omitted):
   errors of `[Charts]`).
 * `period_titles` – `day`, `week`, `month`, `year` formats from `[Units][[TimeFormats]]`
   `period_title_*` (defaults `%x`, `%x`, `%B %Y`, `%Y`). `%x` is replaced server-side by the date
-  pattern of the report locale (e.g. `%d.%m.%Y`); the frontend formats the remaining tokens
+  pattern of the WeeWX process locale (e.g. `%d.%m.%Y`); the frontend formats the remaining tokens
   `%d %e %m %y %Y %b %B %a %A %%` with `month_names`, `month_abbr`, `day_names`, `day_abbr`
-  (localized, days Monday first). The week title is `<first day>–<last day>`, each formatted with
-  `week`.
+  (localized with the process locale, days Monday first). `formats` contains the same four formats
+  unresolved. The process locale is shared by all reports, so the frontend replaces the names and
+  resolves `formats` again with the report locale (`locale` of the language file, `jsLocale` in the
+  page) via Intl/Luxon; the server values are the fallback if the page has no valid locale. The week
+  title is `<first day>–<last day>`, each formatted with `week`.
 
 ### 8.1 Live view
 

@@ -155,6 +155,7 @@ def test_period_titles():
     assert titles['day_names'][0] == 'Montag'
     assert titles['day_abbr'][6] == 'So'
     assert period_titles(None, german_strftime)['week'] == '%d.%m.%Y'
+    assert titles['formats'] == {'day': '%x', 'week': '%a,  %x', 'month': '%B %Y', 'year': '%Y'}
 
 
 def test_frontend_charts_and_config():

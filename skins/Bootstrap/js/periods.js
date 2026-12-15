@@ -436,7 +436,8 @@ const PeriodViews = (function () {
         ctx.zone = core.zoneName(data && data.config ? data.config.station_timezone : undefined);
         ctx.config = data && data.period_config ? data.period_config : null;
         ctx.chartsConfig = data && data.period_charts ? data.period_charts : null;
-        ctx.titles = data && data.period_titles ? data.period_titles : null;
+        ctx.titles = core.localizeTitles(data && data.period_titles ? data.period_titles : null,
+            typeof jsLocale !== "undefined" ? jsLocale : undefined);
         ctx.weekStart = ctx.config !== null && ctx.config.week_start !== undefined ? Number(ctx.config.week_start) : 6;
         buildChartContainers();
         let finish = function () {

@@ -93,6 +93,14 @@ anyway, because it makes the file readable.
 
 The locale must be installed on the system. Run `locale -a` to see which ones are installed.
 
+WeeWX sets the process locale from `lang` while a report runs. A plain language code like `en` is no valid
+locale on most systems, so WeeWX falls back to the system locale. Without help, an English report on a German
+system would show `Montag` and `44,8°F`. The skin therefore switches to `locale` for its own report, trying
+`<locale>.UTF-8`, `<locale>.utf8` and `<locale>` in that order. It keeps the locale WeeWX has set only if
+`lang` is already a full locale (e.g. `lang = en_GB.UTF-8`). If `locale` is not installed, the log shows a
+warning and the system locale stays active. Install the missing locale, e.g. `sudo locale-gen en_US.UTF-8` on
+Debian/Ubuntu.
+
 ## Units
 
 The display units come from the unit system and from `[[[Units]]]` → `[[[[Groups]]]]`. Override single groups
@@ -177,7 +185,9 @@ report's directory. The current page name is appended.
 
 `generate = false` with `data_url` makes the second report display the chart data files of the first one
 instead of generating them a second time. `data_url` must be relative to the report's pages. Both reports must
-use the same chart configuration. See [Charts](charts.md).
+use the same chart configuration. This includes `generate_history`: the displaying report shows the period
+picker and the previous/next buttons only if its own `generate_history` is `true`. Put `generate_history = true`
+into `[[Defaults]] [[[Charts]]]` rather than into the generating report only. See [Charts](charts.md).
 
 ## News
 
