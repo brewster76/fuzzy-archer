@@ -74,7 +74,9 @@ def test_degree_day_table_is_built(tmp_path, db):
     search.table_dict['heatdeg'] = {'obs_type': 'heatdeg', 'aggregate_type': 'sum'}
     built = tables(search, db)
     assert set(built) == {'heatdeg'}
-    assert built['heatdeg']['year']
+    months = [month['value'].value for month in built['heatdeg']['year'][0]['values']]
+    assert months[0] > 0
+    assert months[1:] == [None] * 11  # no data: '-' as for database types, not 0.0
 
 
 def test_count_fallback_is_a_value_tuple(tmp_path):
