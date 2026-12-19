@@ -141,16 +141,20 @@ class MyXSearch(SearchList):
 
     def _obs_type_supported(self, table_key, obs_type, manager):
         """False (table skipped) if the database does not know obs_type, e.g. no lightning sensor column."""
-        try:
-            last = manager.last_timestamp or 0
-            weewx.xtypes.get_aggregate(obs_type, weeutil.weeutil.TimeSpan(last - 1, last), 'count', manager)
-            return True
-        except (weewx.UnknownType, weewx.UnknownAggregation) as e:
-            if table_key not in self.unsupported_tables:
-                self.unsupported_tables.add(table_key)
-                log.debug("%s: [HistoryReport][[%s]] skipped: obs_type '%s' is not in the database (%s)"
-                          % (os.path.basename(__file__), table_key, obs_type, e))
-            return False
+        last = manager.last_timestamp or 0
+        timespan = weeutil.weeutil.TimeSpan(last - 1, last)
+        # Derived types such as heatdeg/cooldeg/growdeg support 'not_null' but not 'count'
+        for probe in ('count', 'not_null'):
+            try:
+                weewx.xtypes.get_aggregate(obs_type, timespan, probe, manager)
+                return True
+            except (weewx.UnknownType, weewx.UnknownAggregation) as e:
+                error = e
+        if table_key not in self.unsupported_tables:
+            self.unsupported_tables.add(table_key)
+            log.debug("%s: [HistoryReport][[%s]] skipped: obs_type '%s' is not in the database (%s)"
+                      % (os.path.basename(__file__), table_key, obs_type, error))
+        return False
 
     def _table_stats(self, table_options, binding, all_stats, db_lookup):
         startdate = table_options.get('startdate')

@@ -69,6 +69,14 @@ def test_table_with_unknown_obs_type_is_skipped(tmp_path, db, caplog):
     assert 'skipped' not in caplog.text  # warned once only
 
 
+def test_degree_day_table_is_built(tmp_path, db):
+    search = make_search(tmp_path, ['heatdeg'])
+    search.table_dict['heatdeg'] = {'obs_type': 'heatdeg', 'aggregate_type': 'sum'}
+    built = tables(search, db)
+    assert set(built) == {'heatdeg'}
+    assert built['heatdeg']['year']
+
+
 def test_count_fallback_is_a_value_tuple(tmp_path):
     search = make_search(tmp_path)
     value = search.getCount(object(), 'max_ge', 1.0, 'mm', 'rain')  # query fails -> fallback
