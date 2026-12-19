@@ -373,17 +373,14 @@ const PeriodCharts = (function () {
             return;
         }
         for (let chartId of Object.keys(instances)) {
-            let entry = instances[chartId];
-            if (!entry.chart.isDisposed()) {
-                entry.chart.resize();
-            }
+            resizeChartIfNeeded(instances[chartId].chart);
         }
     }
 
     if (typeof PeriodData !== "undefined") {
         PeriodData.subscribe(onEvent);
     }
-    window.addEventListener("resize", resize);
+    onWindowResize(resize);
 
     return {
         instances: instances,

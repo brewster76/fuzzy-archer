@@ -222,14 +222,11 @@ const LiveCharts = (function () {
             return;
         }
         for (let chartId of Object.keys(instances)) {
-            let entry = instances[chartId];
-            if (!entry.chart.isDisposed()) {
-                entry.chart.resize();
-            }
+            resizeChartIfNeeded(instances[chartId].chart);
         }
     }
 
-    window.addEventListener("resize", resize);
+    onWindowResize(resize);
     // keeps the window rolling when no MQTT values arrive
     setInterval(function () {
         if (state !== null) {

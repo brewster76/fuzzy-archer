@@ -26,11 +26,15 @@ let reloadRetryTimer = null;
 let reloadFailures = 0;
 let initialLoadTimer = null;
 let initialLoadFailures = 0;
+let pendingGaugeKeys = new Set();
+let gaugeUpdateScheduled = false;
+let lastGaugeUpdateAt = 0;
 const TS_TIMEOUT_MS = 3000;
 const TS_RETRY_MS = 15000;
 const RELOAD_RETRY_MS = 15000;
 const FORCED_CHECK_MIN_GAP_MS = 10000;
 const MAX_INITIAL_RETRY_MS = 300000;
+const GAUGE_UPDATE_MIN_GAP_MS = 500;
 
 /**
  * GET + JSON with timeout. Rejects with a descriptive Error on HTTP errors, network errors,
@@ -199,6 +203,36 @@ setInterval(checkAsyncReload, 60000);
 function updateGaugesAndCharts(timestamp, jPayload) {
     let keys = LiveStore.addPayload(timestamp, jPayload);
     if (keys.length > 0 && typeof updateGauges === "function") {
+        for (let key of keys) {
+            pendingGaugeKeys.add(key);
+        }
+        scheduleGaugeUpdate();
+    }
+}
+
+/**
+ * Redraws gauges and wind radar for all values received since the last redraw, at most every
+ * GAUGE_UPDATE_MIN_GAP_MS and only in an animation frame: a burst of MQTT messages (e.g. queued while the
+ * page was in the background, or replayed after a reload) costs one redraw instead of one per message,
+ * and hidden pages do not redraw at all.
+ */
+function scheduleGaugeUpdate() {
+    if (gaugeUpdateScheduled) {
+        return;
+    }
+    gaugeUpdateScheduled = true;
+    let wait = Math.max(0, lastGaugeUpdateAt + GAUGE_UPDATE_MIN_GAP_MS - Date.now());
+    setTimeout(function () {
+        window.requestAnimationFrame(flushGaugeUpdate);
+    }, wait);
+}
+
+function flushGaugeUpdate() {
+    gaugeUpdateScheduled = false;
+    lastGaugeUpdateAt = Date.now();
+    let keys = Array.from(pendingGaugeKeys);
+    pendingGaugeKeys.clear();
+    if (keys.length > 0) {
         updateGauges(keys);
         updateWindRadar();
     }

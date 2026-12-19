@@ -520,15 +520,11 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
     }
     return option;
 }
-window.addEventListener('resize', function () {
+onWindowResize(function () {
     for (let gaugeId of Object.keys(gauges)) {
-        let gauge = gauges[gaugeId];
-        if (gauge != null && gauge != undefined) {
-            gauge.resize();
-        }
+        resizeChartIfNeeded(gauges[gaugeId]);
     }
-    if (windRadarChart !== undefined) {
-        windRadarChart.resize();
+    if (resizeChartIfNeeded(windRadarChart)) {
         updateWindRadar();
     }
 });
