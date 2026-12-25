@@ -154,3 +154,43 @@ function observeVisibility(element, callback) {
 function isInView(element) {
     return elementsInView.get(element) !== false;
 }
+
+// Canvas resolution of charts and gauges: high-density phone screens (e.g. 2.6 or 3) multiply the pixels
+// to draw and upload per redraw; 2 is still sharp.
+const CHART_MAX_PIXEL_RATIO = 2;
+
+/** echarts.init() options with the capped device pixel ratio. */
+function chartInitOptions(options) {
+    return Object.assign({devicePixelRatio: Math.min(window.devicePixelRatio || 1, CHART_MAX_PIXEL_RATIO)}, options);
+}
+
+// element -> true / false once the IntersectionObserver reported it; unknown elements count as visible
+const elementsInView = new WeakMap();
+const visibilityCallbacks = new WeakMap();
+const visibilityObserver = typeof IntersectionObserver === "undefined" ? null
+    : new IntersectionObserver(function (observed) {
+        for (let item of observed) {
+            elementsInView.set(item.target, item.isIntersecting);
+            let callback = visibilityCallbacks.get(item.target);
+            if (callback !== undefined) {
+                callback(item.isIntersecting);
+            }
+        }
+    }, {rootMargin: "100px"});
+
+/**
+ * Tracks whether `element` is on screen (with a 100 px margin; hidden / display:none elements are not).
+ * callback(visible) is called on every change, so content skipped while off screen can be drawn.
+ */
+function observeVisibility(element, callback) {
+    if (visibilityObserver === null || element === null || element === undefined) {
+        return;
+    }
+    visibilityCallbacks.set(element, callback);
+    visibilityObserver.observe(element);
+}
+
+/** False only for an element observed by observeVisibility() and currently off screen. */
+function isInView(element) {
+    return elementsInView.get(element) !== false;
+}
