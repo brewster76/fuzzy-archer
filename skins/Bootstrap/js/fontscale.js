@@ -114,3 +114,27 @@ function observeVisibility(element, callback) {
 function isInView(element) {
     return elementsInView.get(element) !== false;
 }
+
+// Mobile browsers may drop canvas contents under memory pressure or in background tabs (canvas
+// "contextlost" / "contextrestored", not bubbling: captured on the document). ECharts does not repaint by
+// itself, so the chart / gauge stayed blank until its next data update.
+(function () {
+    let chartOf = function (canvas) {
+        let host = canvas instanceof Element ? canvas.closest("[_echarts_instance_]") : null;
+        return host !== null ? echarts.getInstanceByDom(host) : undefined;
+    };
+    let describe = function (canvas) {
+        let host = canvas instanceof Element ? canvas.closest("[id]") : null;
+        return host !== null ? host.id : "?";
+    };
+    document.addEventListener("contextlost", function (event) {
+        DebugLog.log("canvas", "context lost: " + describe(event.target));
+    }, true);
+    document.addEventListener("contextrestored", function (event) {
+        let chart = chartOf(event.target);
+        DebugLog.log("canvas", "context restored: " + describe(event.target) + (chart ? ", redrawing" : ""));
+        if (chart !== undefined && !chart.isDisposed()) {
+            chart.resize();   // repaints the whole chart even if its size is unchanged
+        }
+    }, true);
+})();
