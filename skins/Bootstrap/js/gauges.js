@@ -521,12 +521,14 @@ function getGaugeOption(name, min, max, splitNumber, axisTickSplitNumber, lineCo
     return option;
 }
 onWindowResize(function () {
-    for (let gaugeId of Object.keys(gauges)) {
-        resizeChartIfNeeded(gauges[gaugeId]);
-    }
-    if (resizeChartIfNeeded(windRadarChart)) {
-        updateWindRadar();
-    }
+    DebugLog.time("gaugeResize", function () {
+        for (let gaugeId of Object.keys(gauges)) {
+            resizeChartIfNeeded(gauges[gaugeId]);
+        }
+        if (resizeChartIfNeeded(windRadarChart)) {
+            updateWindRadar();
+        }
+    });
 });
 
 function getHeatColor(max, min, splitNumber, axisTickSplitNumber, data) {

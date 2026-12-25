@@ -69,6 +69,7 @@ class BootstrapInstaller(setup.ExtensionInstaller):
              'skins/Bootstrap/css/fonts/bootstrap-icons.woff2']),
            ('skins/Bootstrap/js',
             ['skins/Bootstrap/js/bootstrap.bundle.min.js',
+            'skins/Bootstrap/js/debuglog.js',
             'skins/Bootstrap/js/echarts.min.js',
             'skins/Bootstrap/js/echarts_i18n/langDE.js',
             'skins/Bootstrap/js/echarts_i18n/langEN.js',

@@ -1,3 +1,4 @@
+<script src="js/debuglog.js?v=$js_mtime"></script>
 <script src="js/bootstrap.bundle.min.js?v=$js_mtime"></script>
 <script src="js/mqtt.min.js?v=$js_mtime"></script>
 <script src="js/units.js?v=$js_mtime"></script>

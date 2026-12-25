@@ -630,6 +630,12 @@ are redrawn at most once per second.
 The tooltip header shows the record end time for native series and the interval for aggregated
 series. The zoom toolbox appears while the pointer is over a chart.
 
+Diagnostics (`js/debuglog.js`): `?debug=1` in the page URL enables a debug mode for this browser
+(kept in localStorage until `?debug=0`). It logs main-thread stalls of the visible page, long
+(animation) frames with script attribution where supported, render / gauge / reload timings, MQTT
+message counts, pause/resume, heap size, DOM size and errors into a ring buffer in localStorage, so
+the log survives a frozen or killed tab. A "Debug" button shows the log with Copy / Share / Clear.
+
 UI texts (tab labels, `Current`, `Today`, `rolling`, state messages) are `[Texts]` keys of the
 language files rendered into `index.html`; languages without them fall back to the English key.
 
