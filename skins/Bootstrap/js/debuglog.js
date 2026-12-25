@@ -184,6 +184,33 @@ const DebugLog = (function () {
         }, HEARTBEAT_MS);
     }
 
+    /**
+     * Frame heartbeat: a visible page normally paints ~60 frames/s. A gap between two animation frames while
+     * the timer heartbeat keeps running means the browser did not present frames (compositor / GPU), not a
+     * blocked main thread. Logged when the page was visible throughout.
+     */
+    function startFrameHeartbeat() {
+        if (typeof requestAnimationFrame !== "function") {
+            return;
+        }
+        let last = null;
+        let visibleSince = document.hidden ? null : performance.now();
+        document.addEventListener("visibilitychange", function () {
+            visibleSince = document.hidden ? null : performance.now();
+            last = null;
+        });
+        let frame = function (now) {
+            if (last !== null && visibleSince !== null && last >= visibleSince && !document.hidden
+                    && now - last >= STALL_MS) {
+                log("NOFRAME", "no frame for ~" + Math.round(now - last) + " ms");
+                flush();
+            }
+            last = now;
+            requestAnimationFrame(frame);
+        };
+        requestAnimationFrame(frame);
+    }
+
     function showViewer() {
         flush();
         let overlay = document.createElement("div");
@@ -249,7 +276,11 @@ const DebugLog = (function () {
         log("env", navigator.userAgent + " | " + window.innerWidth + "x" + window.innerHeight + "@" + window.devicePixelRatio
             + " cores=" + (navigator.hardwareConcurrency || "?") + " mem=" + (navigator.deviceMemory || "?") + "GB");
         window.addEventListener("error", function (event) {
-            log("ERROR", event.message + " @" + String(event.filename || "").split("/").pop() + ":" + event.lineno);
+            // a minified library error (echarts.min.js:45) needs the calling frames to be traced
+            let stack = event.error && event.error.stack ? String(event.error.stack).split("\n").slice(1, 4)
+                .map(function (line) { return line.trim().replace(/\?v=\d+/, "").replace(/https?:\/\/[^ )]*\//, ""); }).join(" < ") : "";
+            log("ERROR", event.message + " @" + String(event.filename || "").split("/").pop() + ":" + event.lineno
+                + (stack ? " | " + stack : ""));
             flush();
         });
         window.addEventListener("unhandledrejection", function (event) {
@@ -273,6 +304,7 @@ const DebugLog = (function () {
         window.addEventListener("resize", function () { count("resize"); });
         startObservers();
         startHeartbeat();
+        startFrameHeartbeat();
         setInterval(summary, SUMMARY_MS);
         setInterval(flush, FLUSH_MS);
         if (document.body) {

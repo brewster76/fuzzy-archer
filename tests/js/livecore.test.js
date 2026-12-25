@@ -102,6 +102,19 @@ test("view data: native clipped, aggregates on the wall-clock grid, provisional 
     assert.strictEqual(lc.bucketEnd(3700, 1800, () => 3600), 5400);
 });
 
+test("view data: buckets and native records with MQTT values stay provisional", () => {
+    const s = state();
+    lc.addValue(s, "wx/rain", 5350, 0.05);   // archive interval (5100, 5400] = last of the bucket (3600, 5400]
+    lc.addValue(s, "wx/outTemp", 3610, 56);
+    const data = lc.buildViewData(s, 5350 * 1000, {offsetSeconds: () => 0});
+    const rain = data.series["wx/rain/sum/PT30M"].points;
+    assert.deepStrictEqual(rain.slice(-1)[0].slice(0, 2), [3600, 5400]);
+    assert.strictEqual(rain.slice(-1)[0][3], 1);
+    const temp = data.series["wx/outTemp/none/native"].points;
+    assert.strictEqual(temp.slice(-1)[0][3], 1, "MQTT record");
+    assert.strictEqual(temp[temp.length - 2][3], undefined, "server record");
+});
+
 test("payload sources: series payload_key before the gauge's, all others detected automatically", () => {
     const s = state();
     const gauges = {

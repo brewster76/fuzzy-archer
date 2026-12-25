@@ -115,6 +115,21 @@ function isInView(element) {
     return elementsInView.get(element) !== false;
 }
 
+// ECharts: highlight / downplay of a line series whose view was removed (series dropped by a Live re-render
+// while the axis pointer of a touch still refers to it) threw "Cannot set properties of null (setting
+// 'hoverState')" from LineView._changePolyState. Without a polyline there is nothing to highlight.
+(function () {
+    let LineView = echarts.ChartView && echarts.ChartView.getClass ? echarts.ChartView.getClass("line") : undefined;
+    let original = LineView ? LineView.prototype._changePolyState : undefined;
+    if (typeof original === "function") {
+        LineView.prototype._changePolyState = function (state) {
+            if (this._polyline) {
+                original.call(this, state);
+            }
+        };
+    }
+})();
+
 // Mobile browsers may drop canvas contents under memory pressure or in background tabs (canvas
 // "contextlost" / "contextrestored", not bubbling: captured on the document). ECharts does not repaint by
 // itself, so the chart / gauge stayed blank until its next data update.

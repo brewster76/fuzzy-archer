@@ -631,15 +631,18 @@ are redrawn at most once per second. Charts and gauges off screen are not redraw
 to date when scrolled into view (charts hidden for lack of data are re-checked on every server load).
 Chart and gauge canvases use at most device pixel ratio 2. A canvas whose context the browser dropped
 and restored (`contextrestored`) is repainted at once; a gauge that fails to build is skipped without
-affecting the other gauges.
+affecting the other gauges. A highlight of a line series whose view a re-render removed (axis pointer
+of a touch) is ignored instead of throwing inside ECharts.
 The tooltip header shows the record end time for native series and the interval for aggregated
 series. The zoom toolbox appears while the pointer is over a chart.
 
 Diagnostics (`js/debuglog.js`): `?debug=1` in the page URL enables a debug mode for this browser
-(kept in localStorage until `?debug=0`). It logs main-thread stalls of the visible page, long
+(kept in localStorage until `?debug=0`). It logs main-thread stalls of the visible page (`STALL`),
+gaps without painted frames while visible (`NOFRAME`; without `STALL` the browser did not present
+frames although scripts kept running), long
 (animation) frames with script attribution where supported, render / gauge / reload timings, MQTT
 message counts, pause/resume, canvas context loss / restore, gauge rebuilds and build errors, heap
-size, DOM size and errors into a ring buffer in localStorage, so
+size, DOM size and errors with their top stack frames into a ring buffer in localStorage, so
 the log survives a frozen or killed tab. A "Debug" button shows the log with Copy / Share / Clear.
 
 UI texts (tab labels, `Current`, `Today`, `rolling`, state messages) are `[Texts]` keys of the
