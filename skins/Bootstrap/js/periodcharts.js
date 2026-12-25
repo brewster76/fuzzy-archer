@@ -129,7 +129,7 @@ const PeriodCharts = (function () {
         if (element === null) {
             return null;
         }
-        let chart = echarts.init(element, CHART_THEME, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
+        let chart = echarts.init(element, CHART_THEME, chartInitOptions({locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined}));
         entry = {chart: chart, element: element, data: null, view: null, visible: false, hover: null, hovered: false,
             labelValues: [], linkHover: null};
         instances[chartId] = entry;

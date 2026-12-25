@@ -9,12 +9,14 @@ const LiveCharts = (function () {
     const chartCore = PeriodChartCore;
     const VIEW = "live";
     const RENDER_DELAY_MS = 1000;
+    const SCROLL_RENDER_DELAY_MS = 100;
     const ROLL_INTERVAL_MS = 60000;
     const instances = {};   // chartId -> {chart, element, timestamp, hover, hovered, rendered}
     let state = null;
     let chartsConfig = null;
     let renderTimer = null;
     let deferred = false;
+    let fullRender = false;
     let lastUpdateMs = 0;
 
     function zone() {
@@ -120,13 +122,19 @@ const LiveCharts = (function () {
                 element.id = "live_" + chartId + "Chart";
                 element.className = "chart liveChart";
                 element.setAttribute("data-chart-id", chartId);
-                let chart = echarts.init(element, CHART_THEME, {locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined});
+                let chart = echarts.init(element, CHART_THEME, chartInitOptions({locale: typeof eChartsLocale !== "undefined" ? eChartsLocale : undefined}));
                 let stamp = timestampDiv();
                 element.appendChild(stamp.outer);
-                entry = {chart: chart, element: element, timestamp: stamp.inner, hover: null, hovered: false, rendered: false};
+                entry = {chart: chart, element: element, timestamp: stamp.inner, hover: null, hovered: false, rendered: false,
+                    dirty: false};
                 instances[chartId] = entry;
                 bindMarkerHover(entry);
                 bindToolbox(entry);
+                observeVisibility(element, function (visible) {
+                    if (visible && entry.dirty) {
+                        scheduleRender(SCROLL_RENDER_DELAY_MS);
+                    }
+                });
             }
             parent.appendChild(entry.element);   // keeps the configured order
         }
@@ -152,17 +160,29 @@ const LiveCharts = (function () {
             return;
         }
         deferred = false;
+        let full = fullRender;
+        fullRender = false;
         let now = Date.now();
         core.prune(state, now);
-        let data = DebugLog.time("liveData", function () {
-            return core.buildViewData(state, now, {offsetSeconds: offsetSeconds});
-        });
+        let data = null;
         let env = PeriodCharts.env(VIEW);
         let stamp = timestampText();
         for (let chartId of liveChartIds()) {
             let entry = instances[chartId];
             if (entry === undefined || entry.chart.isDisposed()) {
                 continue;
+            }
+            // off-screen charts are drawn when scrolled into view; hidden (empty) charts are re-checked on
+            // every server load
+            if (!isInView(entry.element) && !(full && entry.element.classList.contains("d-none"))) {
+                entry.dirty = true;
+                continue;
+            }
+            entry.dirty = false;
+            if (data === null) {
+                data = DebugLog.time("liveData", function () {
+                    return core.buildViewData(state, now, {offsetSeconds: offsetSeconds});
+                });
             }
             let chartConfig = chartsConfig.charts[chartId];
             try {
@@ -204,9 +224,9 @@ const LiveCharts = (function () {
         }
     }
 
-    function scheduleRender() {
+    function scheduleRender(delayMs) {
         if (renderTimer === null) {
-            renderTimer = setTimeout(render, RENDER_DELAY_MS);
+            renderTimer = setTimeout(render, delayMs === undefined ? RENDER_DELAY_MS : delayMs);
         }
     }
 
@@ -223,6 +243,7 @@ const LiveCharts = (function () {
             state = null;
         }
         buildContainers();
+        fullRender = true;
         render();
     }
 

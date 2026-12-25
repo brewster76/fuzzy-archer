@@ -24,9 +24,9 @@ function loadGauges() {
         if (gaugeElement === null || gaugeElement === undefined) {
             continue;
         }
-        let gauge = echarts.init(gaugeElement, CHART_THEME, {
+        let gauge = echarts.init(gaugeElement, CHART_THEME, chartInitOptions({
             locale: eChartsLocale
-        });
+        }));
         gauge.weewxData = weewxData.gauges[gaugeId];
         gauge.weewxData.observationType = gaugeId;
         gauge.weewxData.dataset = {
@@ -34,6 +34,12 @@ function loadGauges() {
         };
         gauge.weewxData.dataset.data = getGaugeSeries(gauge.weewxData);
         gauges[documentGaugeId] = gauge;
+        observeVisibility(gaugeElement, function (visible) {
+            let current = gauges[documentGaugeId];
+            if (visible && current !== undefined && current.stale) {
+                updateGauges(gaugeUpdateKeys(current));
+            }
+        });
         let colors = [];
         let gaugePitchPrecision = gauge.weewxData["gauge_pitch_precision"] === undefined ? 1 : gauge.weewxData["gauge_pitch_precision"];
         let minvalue = gauge.weewxData.minvalue;
@@ -132,13 +138,21 @@ function getGaugeSeries(gaugeConfig) {
     });
 }
 
-/** Updates the gauges of the given Live observations: heat map and needle (newest MQTT value). */
+/**
+ * Updates the gauges of the given Live observations: heat map and needle (newest MQTT value).
+ * Gauges off screen are only marked stale and updated when they are scrolled into view.
+ */
 function updateGauges(keys) {
     for (let gaugeId of Object.keys(gauges)) {
         let gauge = gauges[gaugeId];
         if (gauge === undefined || gauge === null || keys.indexOf(gauge.weewxData.observation) < 0) {
             continue;
         }
+        if (!isInView(gauge.getDom())) {
+            gauge.stale = true;
+            continue;
+        }
+        gauge.stale = false;
         let value = toGaugeUnit(gauge.weewxData, LiveStore.latest(gauge.weewxData.observation));
         if (value === null) {
             continue;
@@ -156,13 +170,23 @@ function updateGauges(keys) {
     // follows the speed until the next gust value arrives
     let speedGauge = gauges.windSpeedGauge;
     let gustGauge = gauges.windGustGauge;
-    if (speedGauge !== undefined && gustGauge !== undefined && keys.indexOf(speedGauge.weewxData.observation) >= 0) {
-        let speed = speedGauge.getOption().series[0].data[0].value;
+    if (speedGauge !== undefined && gustGauge !== undefined && keys.indexOf(speedGauge.weewxData.observation) >= 0
+            && isInView(gustGauge.getDom())) {
+        let speed = toGaugeUnit(speedGauge.weewxData, LiveStore.latest(speedGauge.weewxData.observation));
         let gust = gustGauge.getOption().series[0].data[0].value;
-        if (Number.isFinite(Number(speed)) && (gust === null || gust === undefined || !Number.isFinite(Number(gust)) || Number(speed) > Number(gust))) {
-            updateGaugeValue(Number(speed), gustGauge);
+        if (speed !== null && (gust === null || gust === undefined || !Number.isFinite(Number(gust)) || speed > Number(gust))) {
+            updateGaugeValue(speed, gustGauge);
         }
     }
+}
+
+/** Keys that bring an off-screen gauge up to date (the gust needle also follows the wind speed). */
+function gaugeUpdateKeys(gauge) {
+    let keys = [gauge.weewxData.observation];
+    if (gauge === gauges.windGustGauge && gauges.windSpeedGauge !== undefined) {
+        keys.push(gauges.windSpeedGauge.weewxData.observation);
+    }
+    return keys;
 }
 
 function updateGaugeValue(newValue, gauge) {
@@ -216,7 +240,7 @@ function loadWindRadar() {
     }
 
     if (windRadarChart === undefined) {
-        windRadarChart = echarts.init(element, CHART_THEME, {locale: eChartsLocale});
+        windRadarChart = echarts.init(element, CHART_THEME, chartInitOptions({locale: eChartsLocale}));
         windRadarTooltip = document.createElement("div");
         windRadarTooltip.className = "windRadarTooltip";
         windRadarTooltip.setAttribute("role", "tooltip");

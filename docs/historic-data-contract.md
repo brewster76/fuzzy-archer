@@ -626,7 +626,9 @@ line) are computed over the window; min/max mark points show one pair per calend
 window (markers left of the axis are dropped, not clamped) and today's pair follows MQTT values. The
 window rolls with the newest value or the current time; a chart with bars ends at the end of the
 running bar interval instead (same window length), so the provisional bar is shown completely. Charts
-are redrawn at most once per second.
+are redrawn at most once per second. Charts and gauges off screen are not redrawn; they are brought up
+to date when scrolled into view (charts hidden for lack of data are re-checked on every server load).
+Chart and gauge canvases use at most device pixel ratio 2.
 The tooltip header shows the record end time for native series and the interval for aggregated
 series. The zoom toolbox appears while the pointer is over a chart.
 
