@@ -621,7 +621,8 @@ interval
 types). Gauges show the newest MQTT value (else the last record, `stuckNeedleEnabled`) and a heat map
 of the window's records, aggregated by `aggregateInterval` (s, UTC grid) / `aggregateType` if set; the
 wind radar uses the archive records. Aggregated series are bucketed in the browser on the station-local wall-clock grid of their
-resolution; buckets reaching into the running interval are provisional. Statistics (legend, avg mark
+resolution; buckets ending after the server data (running or containing MQTT values) and native records
+built from MQTT values are provisional. Statistics (legend, avg mark
 line) are computed over the window; min/max mark points show one pair per calendar day inside the
 window (markers left of the axis are dropped, not clamped) and today's pair follows MQTT values. The
 window rolls with the newest value or the current time; a chart with bars ends at the end of the

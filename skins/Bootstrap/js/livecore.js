@@ -73,7 +73,6 @@
             archiveInterval: Number(options.archiveInterval) || 300,
             timespan: Number(options.timespan) || 86400,
             serverEnd: live && live.axis ? live.axis.end : 0,
-            dataEnd: live && live.axis ? live.axis.end : 0,
             lastValue: null,
             sunEvents: live && Array.isArray(live.sun_events) ? live.sun_events : [],
             series: series,
@@ -165,7 +164,6 @@
             obs.points.push(point);
         }
         updateExtremes(obs, ts, value, opts.dayBounds);
-        state.dataEnd = Math.max(state.dataEnd, end);
         state.lastValue = state.lastValue === null ? ts : Math.max(state.lastValue, ts);
         return true;
     }
@@ -335,7 +333,11 @@
         if (view.resolution === "native" || length === null) {
             // the provisional record is drawn at the newest value / now instead of its future end
             return {unit: unit[0], group: unit[1], points: inWindow(obs.points, range).map(function (p) {
-                return [Math.min(p[0], range.end), Math.min(p[1], range.end), p[2]];
+                let point = [Math.min(p[0], range.end), Math.min(p[1], range.end), p[2]];
+                if (p[1] > state.serverEnd) {
+                    point.push(1);
+                }
+                return point;
             })};
         }
         let vectorType = view.aggregate_type === "vecavg" || view.aggregate_type === "vecdir";
@@ -356,7 +358,8 @@
                 : aggregateValues(bucket.records, view.aggregate_type);
             let start = bucket.end - length;
             let point = [start, bucket.end, value];
-            if (bucket.end > state.dataEnd) {
+            // buckets not completely covered by the server data contain MQTT values or are still running
+            if (bucket.end > state.serverEnd) {
                 point.push(1);
             }
             points.push(point);
