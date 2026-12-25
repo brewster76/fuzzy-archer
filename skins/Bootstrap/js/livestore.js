@@ -1,8 +1,9 @@
 /*
  * Shared data of the Live charts and the gauges: the rolling window of weewxData.live (LiveCore state,
  * database units), extended by MQTT values. Each observation exists once, whether a Live chart, a gauge or
- * both use it. Listeners (subscribe) get {type: "load"} after load() and
- * {type: "values", keys, changed, timestampMs} after addPayload().
+ * both use it. Listeners (subscribe) get {type: "load", timestampMs} after load() and
+ * {type: "values", keys, changed, timestampMs} after addPayload(); during hold() they get one merged event
+ * at the final release().
  */
 const LiveStore = (function () {
     "use strict";
@@ -12,6 +13,8 @@ const LiveStore = (function () {
     let state = null;
     let sources = {};
     let data = null;
+    let holds = 0;
+    let held = null;
 
     function stationZone() {
         let tz = data && data.config ? data.config.station_timezone : undefined;
@@ -66,12 +69,61 @@ const LiveStore = (function () {
     }
 
     function notify(event) {
+        if (holds > 0) {
+            holdEvent(event);
+            return;
+        }
         for (let listener of listeners) {
             try {
                 listener(event);
             } catch (err) {
                 console.log("live data: listener failed", err);
             }
+        }
+    }
+
+    /** Merges the events of a hold into one: a load (listeners rebuild everything) wins over values. */
+    function holdEvent(event) {
+        if (held === null) {
+            held = {load: false, keys: new Set(), changed: false, timestampMs: 0};
+        }
+        if (event.type === "load") {
+            held.load = true;
+        } else {
+            for (let key of event.keys) {
+                held.keys.add(key);
+            }
+            held.changed = held.changed || event.changed;
+            held.timestampMs = Math.max(held.timestampMs, event.timestampMs || 0);
+        }
+    }
+
+    /**
+     * Holds back notifications until the matching release() (holds nest), so that a server reload plus the
+     * MQTT values received meanwhile cause one redraw. Listeners can check held() to defer their own
+     * redraws, e.g. timers while the page is hidden.
+     */
+    function hold() {
+        holds++;
+    }
+
+    /** Ends a hold; the last release sends the merged events: one "load", otherwise one "values" event. */
+    function release() {
+        if (holds === 0) {
+            return;
+        }
+        holds--;
+        if (holds > 0) {
+            return;
+        }
+        let event = held;
+        held = null;
+        if (event !== null && event.load) {
+            notify({type: "load", timestampMs: event.timestampMs});
+        } else {
+            notify({type: "values", keys: event !== null ? Array.from(event.keys) : [],
+                changed: event !== null && event.changed, timestampMs: event !== null ? event.timestampMs : 0,
+                released: true});
         }
     }
 
@@ -160,6 +212,9 @@ const LiveStore = (function () {
         load: load,
         addPayload: addPayload,
         subscribe: function (listener) { listeners.push(listener); },
+        hold: hold,
+        release: release,
+        held: function () { return holds > 0; },
         state: function () { return state; },
         observation: observation,
         latest: latest,

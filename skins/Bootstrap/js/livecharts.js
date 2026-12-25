@@ -14,6 +14,7 @@ const LiveCharts = (function () {
     let state = null;
     let chartsConfig = null;
     let renderTimer = null;
+    let deferred = false;
     let lastUpdateMs = 0;
 
     function zone() {
@@ -141,6 +142,12 @@ const LiveCharts = (function () {
         if (state === null) {
             return;
         }
+        if (LiveStore.held()) {
+            // page hidden / server reload running: rendered once at LiveStore.release()
+            deferred = true;
+            return;
+        }
+        deferred = false;
         let now = Date.now();
         core.prune(state, now);
         let data = core.buildViewData(state, now, {offsetSeconds: offsetSeconds});
@@ -209,9 +216,10 @@ const LiveCharts = (function () {
 
     LiveStore.subscribe(function (event) {
         if (event.type === "load") {
+            lastUpdateMs = Math.max(lastUpdateMs, event.timestampMs || 0);
             reload();
-        } else if (event.changed && state !== null) {
-            lastUpdateMs = Math.max(lastUpdateMs, event.timestampMs);
+        } else if ((event.changed || deferred) && state !== null) {
+            lastUpdateMs = Math.max(lastUpdateMs, event.timestampMs || 0);
             scheduleRender();
         }
     });
