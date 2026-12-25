@@ -624,7 +624,9 @@ wind radar uses the archive records. Aggregated series are bucketed in the brows
 resolution; buckets reaching into the running interval are provisional. Statistics (legend, avg mark
 line) are computed over the window; min/max mark points show one pair per calendar day inside the
 window (markers left of the axis are dropped, not clamped) and today's pair follows MQTT values. The
-window rolls with the newest value or the current time; charts are redrawn at most once per second.
+window rolls with the newest value or the current time; a chart with bars ends at the end of the
+running bar interval instead (same window length), so the provisional bar is shown completely. Charts
+are redrawn at most once per second.
 The tooltip header shows the record end time for native series and the interval for aggregated
 series. The zoom toolbox appears while the pointer is over a chart.
 

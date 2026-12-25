@@ -877,6 +877,28 @@
      * Complete ECharts option for one chart.
      * ctx = {view, data, chartConfig, env, legendSelected, toolbox (default true)}
      */
+    /**
+     * Live: a chart with bars ends at the end of the running (provisional) bar interval, so it is shown
+     * completely; the window length stays unchanged.
+     */
+    function liveBarAxis(axis, prepared) {
+        let barEnd = -Infinity;
+        for (let s of prepared) {
+            if (s.plotType !== "bar") {
+                continue;
+            }
+            for (let p of s.points) {
+                if (p.end > barEnd) {
+                    barEnd = p.end;
+                }
+            }
+        }
+        if (!(barEnd > axis.endMs)) {
+            return axis;
+        }
+        return {startMs: barEnd - (axis.endMs - axis.startMs), endMs: barEnd};
+    }
+
     function buildOption(ctx) {
         let env = ctx.env;
         let data = ctx.data;
@@ -893,6 +915,9 @@
         let aligned = [];
         let axisSpan = data.axis || data.period_span;
         let axis = {startMs: axisSpan.start * 1000, endMs: axisSpan.end * 1000};
+        if (ctx.view === "live") {
+            axis = liveBarAxis(axis, prepared);
+        }
         let series = [];
         let z = prepared.length + 1;
         let suffixes = {};

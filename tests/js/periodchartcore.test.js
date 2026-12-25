@@ -445,6 +445,18 @@ test("Live hides empty series as the period views do", () => {
     assert.deepStrictEqual(drawnIds(kept), ["temp", "rain", "speed"]);
 });
 
+test("Live charts with bars end at the end of the running bar interval, keeping the window length", () => {
+    const data = () => Object.assign(emptySeriesData(), {axis: {start: 60, end: 7260}});
+    const withBars = data();
+    withBars.series["wx/r/sum/PT1H"].points = [[3600, 7200, 1], [7200, 10800, 0.2, 1]];
+    const option = cc.buildOption({view: "live", data: withBars, chartConfig: emptySeriesConfig(), env: env}).option;
+    assert.strictEqual(option.xAxis.max, 10800000);
+    assert.strictEqual(option.xAxis.min, 3600000);
+    const linesOnly = cc.buildOption({view: "live", data: data(), chartConfig: emptySeriesConfig(), env: env}).option;
+    assert.strictEqual(linesOnly.xAxis.max, 7260000);
+    assert.strictEqual(linesOnly.xAxis.min, 60000);
+});
+
 test("series showEmpty keeps an empty series, inherited from the chart unless set on the series", () => {
     const dayStartEnv = Object.assign({}, env, {dayStartMs: (text) => text === "1970-01-01" ? 0 : 5000000});
     const build = (extra, chartExtra) => drawnIds(cc.buildOption({view: "day", data: emptySeriesData(),
