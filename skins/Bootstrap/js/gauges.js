@@ -20,6 +20,12 @@ function loadGauges() {
             // one broken gauge must not leave the remaining gauges and the wind radar unbuilt
             console.warn("Could not build gauge " + gaugeId + ":", err);
             DebugLog.log("ERROR", "gauge " + gaugeId + ": " + (err && err.message ? err.message : err));
+            let element = document.getElementById(gaugeId + "Gauge");
+            let broken = element !== null ? echarts.getInstanceByDom(element) : undefined;
+            if (broken !== undefined) {
+                broken.dispose();   // an instance without option would break updateGauges (getOption() undefined)
+            }
+            gauges[gaugeId + "Gauge"] = undefined;
         }
     }
     loadWindRadar();
@@ -182,7 +188,7 @@ function updateGauges(keys) {
     let speedGauge = gauges.windSpeedGauge;
     let gustGauge = gauges.windGustGauge;
     if (speedGauge !== undefined && gustGauge !== undefined && keys.indexOf(speedGauge.weewxData.observation) >= 0
-            && isInView(gustGauge.getDom())) {
+        && isInView(gustGauge.getDom())) {
         let speed = toGaugeUnit(speedGauge.weewxData, LiveStore.latest(speedGauge.weewxData.observation));
         let gust = gustGauge.getOption().series[0].data[0].value;
         if (speed !== null && (gust === null || gust === undefined || !Number.isFinite(Number(gust)) || speed > Number(gust))) {
@@ -419,10 +425,15 @@ function parseBooleanDefaultFalse(value) {
 }
 
 function parseBoolean(value, defaultValue) {
+    // loadGauge() stores the parsed result back into the config, so a rebuild sees a boolean
+    if (typeof value === "boolean") {
+        return value;
+    }
     if (value !== undefined && value !== null) {
-        if (value.toLowerCase() === "false") {
+        let text = String(value).toLowerCase();
+        if (text === "false") {
             return false;
-        } else if (value.toLowerCase() === "true") {
+        } else if (text === "true") {
             return true;
         }
     }
