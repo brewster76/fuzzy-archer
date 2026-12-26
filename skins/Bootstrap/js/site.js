@@ -39,6 +39,8 @@ let tsCheckPromise = null;
 let weewxReloadPromise = null;
 let reportReloadPromise = null;
 const TS_TIMEOUT_MS = 3000;
+// a request hanging after the page was in the background (dead connection) must not block all later reloads
+const DATA_TIMEOUT_MS = 30000;
 const TS_RETRY_MS = 15000;
 const RELOAD_RETRY_MS = 15000;
 const FORCED_CHECK_MIN_GAP_MS = 10000;
@@ -65,6 +67,13 @@ async function fetchJson(url, timeoutMs, cacheMode) {
         } catch (err) {
             throw new Error("Invalid JSON " + url + ": " + err.message);
         }
+    } catch (err) {
+        if (err && err.name === "AbortError") {
+            let timeout = new Error("timeout after " + timeoutMs + " ms " + url);
+            timeout.name = "AbortError";
+            throw timeout;
+        }
+        throw err;
     } finally {
         if (timer !== null) {
             clearTimeout(timer);
@@ -85,7 +94,7 @@ function dataStamp(data) {
 /** Loads weewxData.json once; retried with growing delay until it succeeds. */
 function initialLoad() {
     initialLoadTimer = null;
-    fetchJson(weewxDataUrl + Date.now()).then(initWeewxData).catch(function (err) {
+    fetchJson(weewxDataUrl + Date.now(), DATA_TIMEOUT_MS).then(initWeewxData).catch(function (err) {
         console.error("Loading weewxData.json failed:", err);
         let delay = Math.min(TS_RETRY_MS * Math.pow(2, initialLoadFailures++), MAX_INITIAL_RETRY_MS);
         initialLoadTimer = setTimeout(initialLoad, delay);
@@ -449,7 +458,7 @@ function checkAsyncReload(force) {
     log_debug(`async reload due in ${Math.round(archiveIntervalSeconds - (now - lastAsyncReloadTimestamp) / 1000)} seconds.`);
     let due = now - lastAsyncReloadTimestamp > archiveIntervalSeconds * 1000;
     if ((!due && !(force === true && now - lastTsCheckAt >= FORCED_CHECK_MIN_GAP_MS))
-            || now - tsCheckFailedAt < TS_RETRY_MS) {
+        || now - tsCheckFailedAt < TS_RETRY_MS) {
         return weewxReloadPromise || Promise.resolve();
     }
     tsCheckInFlight = true;
@@ -519,7 +528,7 @@ function reloadWeewxData() {
     }
     weewxReloadInFlight = true;
     let fetchStart = Date.now();
-    weewxReloadPromise = fetchJson(weewxDataUrl + Date.now()).then(function (serverData) {
+    weewxReloadPromise = fetchJson(weewxDataUrl + Date.now(), DATA_TIMEOUT_MS).then(function (serverData) {
         DebugLog.log("net", "weewxData.json loaded in " + (Date.now() - fetchStart) + " ms");
         // without a stamp (older server) the file is taken as the announced record
         let stamp = dataStamp(serverData) || announcedStamp;
@@ -548,7 +557,7 @@ function reloadReportData() {
         return reportReloadPromise;
     }
     reportReloadInFlight = true;
-    reportReloadPromise = fetchJson(stationInfoDataUrl + Date.now()).then(function (reportData) {
+    reportReloadPromise = fetchJson(stationInfoDataUrl + Date.now(), DATA_TIMEOUT_MS).then(function (reportData) {
         let stamp = dataStamp(reportData) || announcedStamp;
         if (stamp <= reportStamp) {
             log_debug("reportData.json is not newer than the loaded data, retrying later");
@@ -562,6 +571,7 @@ function reloadReportData() {
             refreshStationInfoRows();
         }
     }).catch(function (err) {
+        DebugLog.log("net", "reportData.json reload failed: " + (err && err.message ? err.message : err));
         console.warn("Reloading reportData.json failed:", err);
     }).finally(function () {
         reportReloadInFlight = false;
@@ -572,7 +582,7 @@ function reloadReportData() {
 }
 function log_debug(message) {
     if (weewxData !== undefined && weewxData.config !== undefined && weewxData.config.debug_front_end !== undefined
-            && "true" === String(weewxData.config.debug_front_end).toLowerCase()) {
+        && "true" === String(weewxData.config.debug_front_end).toLowerCase()) {
         console.log(message);
     }
 }
